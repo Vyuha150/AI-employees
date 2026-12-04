@@ -222,6 +222,136 @@ class ClaudeModelProvider:
         return self._call(session)
 
 
+# ---------------------------------------------------------------------------------------
+# Gemini
+# ---------------------------------------------------------------------------------------
+_GEMINI_REFUSALS = frozenset({"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"})
+
+
+class GeminiModelProvider:
+    """Google Gemini through the google-genai SDK.
+
+    - reads the API key from the environment variable named in models.yaml (never logged, never in repr);
+    - keeps the model's full returned content in the conversation, so Gemini's thought signatures go
+      back with the next request, as the API requires for function calling;
+    - maps `effort` to a thinking level; a model that rejects thinking settings is retried once without
+      them, and later calls skip them;
+    - thinking tokens are billed as output, so they are counted as output tokens.
+    """
+
+    name = "gemini"
+
+    def __init__(self, *, api_key_env: str = "GEMINI_API_KEY", timeout_seconds: float = 600.0,
+                 native_json_schema: bool = False, client: Any = None, env: Mapping[str, str] | None = None):
+        self._native_json = native_json_schema
+        self._thinking_ok = True
+        if client is not None:          # injected (tests)
+            self._client = client
+            return
+        env = os.environ if env is None else env
+        key = env.get(api_key_env)
+        if not key:
+            raise ConfigurationError(f"Gemini provider: credential {api_key_env} is not set")
+        from google import genai
+        from google.genai import types
+        self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)))
+
+    def __repr__(self) -> str:
+        return "GeminiModelProvider()"   # never includes the key
+
+    @staticmethod
+    def _thinking(effort: str | None) -> Any:
+        from google.genai import types
+        if not effort:
+            return None
+        level = types.ThinkingLevel.LOW if effort in ("low", "minimal") else types.ThinkingLevel.HIGH
+        return types.ThinkingConfig(thinking_level=level)
+
+    def _config(self, session: ModelSession, *, thinking: bool) -> Any:
+        from google.genai import types
+        kwargs: dict[str, Any] = {"system_instruction": session.system, "max_output_tokens": session.max_tokens}
+        if session.tools:
+            kwargs["tools"] = [types.Tool(function_declarations=[
+                types.FunctionDeclaration(name=t.name, description=t.description,
+                                          parameters_json_schema=dict(t.input_schema)) for t in session.tools])]
+            kwargs["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
+        if session.response_schema is not None and not session.tools:
+            kwargs["response_mime_type"] = "application/json"
+            if self._native_json:
+                kwargs["response_json_schema"] = dict(session.response_schema)
+        if thinking and self._thinking_ok:
+            cfg = self._thinking(session.effort)
+            if cfg is not None:
+                kwargs["thinking_config"] = cfg
+        return types.GenerateContentConfig(**kwargs)
+
+    def _send(self, session: ModelSession, *, thinking: bool) -> Any:
+        return self._client.models.generate_content(model=session.model, contents=session.messages,
+                                                    config=self._config(session, thinking=thinking))
+
+    def _call(self, session: ModelSession) -> ModelTurn:
+        from google.genai import errors as gerrors
+        try:
+            try:
+                response = self._send(session, thinking=True)
+            except gerrors.ClientError as exc:
+                if exc.code == 400 and self._thinking_ok and session.effort and "thinking" in str(exc).lower():
+                    self._thinking_ok = False
+                    response = self._send(session, thinking=False)
+                else:
+                    raise
+        except gerrors.APIError as exc:
+            code = getattr(exc, "code", 0) or 0
+            raise ModelProviderError(f"API error {code}: {getattr(exc, 'message', None) or type(exc).__name__}",
+                                     retryable=code == 429 or code >= 500, provider=self.name,
+                                     model=session.model) from None
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
+                                     model=session.model) from None
+
+        candidate = (response.candidates or [None])[0]
+        content = getattr(candidate, "content", None)
+        parts = list(getattr(content, "parts", None) or [])
+        if content is not None:
+            session.messages.append(content)             # keeps thought signatures for the next request
+        text = "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False))
+        calls = []
+        for i, p in enumerate(parts):
+            fc = getattr(p, "function_call", None)
+            if fc is not None:
+                calls.append(ToolCallRequest(fc.id or f"call_{len(session.messages)}_{i}", fc.name, dict(fc.args or {})))
+        finish = getattr(getattr(candidate, "finish_reason", None), "name", None) or str(
+            getattr(candidate, "finish_reason", "") or "")
+        u = response.usage_metadata
+        out_tokens = (getattr(u, "candidates_token_count", 0) or 0) + (getattr(u, "thoughts_token_count", 0) or 0)
+        usage = TokenUsage(getattr(u, "prompt_token_count", 0) or 0, out_tokens,
+                           getattr(u, "cached_content_token_count", None), None)
+        served = response.model_version if str(response.model_version or "").startswith("gemini-") else session.model
+        stop = "tool_use" if calls else ("refusal" if finish in _GEMINI_REFUSALS else (finish.lower() or "end_turn"))
+        return ModelTurn(text, tuple(calls), stop, usage, self.name, served, refused=finish in _GEMINI_REFUSALS
+                         or (candidate is None and getattr(response, "prompt_feedback", None) is not None),
+                         fallback_used=served != session.model and not served.startswith(session.model))
+
+    def generate(self, session: ModelSession, user_message: str) -> ModelTurn:
+        from google.genai import types
+        session.messages.append(types.Content(role="user", parts=[types.Part(text=user_message)]))
+        return self._call(session)
+
+    def generate_structured(self, session: ModelSession, user_message: str, schema: Mapping[str, Any]) -> ModelTurn:
+        session.response_schema = schema
+        return self.generate(session, user_message)
+
+    def continue_with_tool_result(self, session: ModelSession, turn: ModelTurn,
+                                  results: Sequence[Mapping[str, Any]]) -> ModelTurn:
+        from google.genai import types
+        names = {c.call_id: c.name for c in turn.tool_calls}
+        parts = [types.Part(function_response=types.FunctionResponse(
+            id=r["tool_call_id"], name=names.get(r["tool_call_id"], r.get("tool_name", "tool")),
+            response={"result": json.loads(json.dumps(r, default=str))})) for r in results]
+        session.messages.append(types.Content(role="user", parts=parts))
+        return self._call(session)
+
+
 @dataclass
 class ProviderRegistry:
     """Provider instances by name. A provider is created only when configured."""
@@ -249,5 +379,11 @@ class ProviderRegistry:
                         api_key_env=prov.api_key_env or "ANTHROPIC_API_KEY", timeout_seconds=prov.timeout_seconds,
                         sdk_max_retries=prov.sdk_max_retries,
                         server_side_refusal_fallback=models.fallback.server_side_refusal_fallback,
+                        native_json_schema=models.native_json_schema, env=env)
+            if name == "gemini":
+                used = any(p.provider == "gemini" for p in models.profiles.values())
+                if used:
+                    reg.providers["gemini"] = GeminiModelProvider(
+                        api_key_env=prov.api_key_env or "GEMINI_API_KEY", timeout_seconds=prov.timeout_seconds,
                         native_json_schema=models.native_json_schema, env=env)
         return reg

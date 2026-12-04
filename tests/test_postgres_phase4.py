@@ -207,7 +207,7 @@ def test_readiness_with_database(dsn, db, tmp_path):
     from .test_config_packaging import org_config
     assert migrations_state(db)["current"]
     d = org_config(tmp_path, strip_placeholders=True)
-    env = {"ANTHROPIC_API_KEY": "sk-ant-test-123456789", "CC_DATABASE_URL": dsn}
+    env = {"GEMINI_API_KEY": "gm-test-123456789", "CC_DATABASE_URL": dsn}
     ensure_organization(db, "org_example", "Example", "Asia/Kolkata", "INR")
     rep = readiness(d, "production", env)
     checks = {c.name: c for c in rep.checks}

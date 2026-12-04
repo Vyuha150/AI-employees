@@ -66,9 +66,9 @@ def test_production_refuses_placeholders_and_example_policy():
 def test_production_valid_once_reviewed(tmp_path):
     d = org_config(tmp_path, strip_placeholders=True)
     assert not validate_config(d, "production", env={}).valid          # credential missing
-    cfg = load_config(d, "production", env={"ANTHROPIC_API_KEY": "sk-ant-not-a-real-key-123456"})
+    cfg = load_config(d, "production", env={"GEMINI_API_KEY": "gm-not-a-real-key-123456"})
     assert cfg.environment is Environment.PRODUCTION and not cfg.using_example_policy
-    assert "sk-ant" not in repr(cfg)
+    assert "gm-not-a-real" not in repr(cfg)
 
 
 def test_secrets_in_config_files_are_rejected_and_never_printed(tmp_path):

@@ -1,0 +1,52 @@
+"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migration 0004).
+
+Both use the shared repository contract (add / get / find / update with optimistic versioning /
+list). The PostgreSQL tables follow the same layout as the core tables: organization-scoped rows,
+the full record as JSONB, a version column and a few indexed columns for lookups.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..storage import InMemoryRepository
+from .models import CallAttempt, Campaign, Contact, DailyReport, Employee, InboundMessage, OutboundMessage
+
+REPOS = {
+    # name: (table, record class, id field, indexed columns)
+    "campaigns": ("wf_campaigns", Campaign, "campaign_id", lambda r: {"status": r.status.value, "created_at": r.created_at}),
+    "contacts": ("wf_contacts", Contact, "contact_id",
+                 lambda r: {"campaign_id": r.campaign_id, "phone": r.phone, "status": r.status.value,
+                            "next_attempt_at": r.next_attempt_at, "created_at": r.created_at}),
+    "calls": ("wf_calls", CallAttempt, "call_id",
+              lambda r: {"contact_id": r.contact_id, "status": r.status.value, "created_at": r.created_at}),
+    "employees": ("wf_employees", Employee, "employee_id",
+                  lambda r: {"team": r.team, "phone": r.phone, "email": r.email, "created_at": r.created_at}),
+    "reports": ("wf_daily_reports", DailyReport, "report_id",
+                lambda r: {"employee_id": r.employee_id, "report_date": r.report_date, "status": r.status.value,
+                           "created_at": r.requested_at}),
+    "outbox": ("wf_outbound_messages", OutboundMessage, "message_id",
+               lambda r: {"channel": r.channel.value, "purpose": r.purpose.value, "created_at": r.created_at}),
+    "inbox": ("wf_inbound_messages", InboundMessage, "message_id",
+              lambda r: {"channel": r.channel.value, "sender": r.sender, "created_at": r.received_at}),
+}
+
+
+class WorkforceStore:
+    """Holds one repository per record type for one organization."""
+
+    def __init__(self, repos: dict[str, Any]):
+        for name in REPOS:
+            setattr(self, name, repos[name])
+
+    @classmethod
+    def in_memory(cls) -> "WorkforceStore":
+        return cls({name: InMemoryRepository(spec[2]) for name, spec in REPOS.items()})
+
+    @classmethod
+    def postgres(cls, db: Any, org_uuid: str, org_slug: str) -> "WorkforceStore":
+        from ..pg.repositories import PgRepository, TableSpec
+        repos = {}
+        for name, (table, rec_cls, id_field, columns) in REPOS.items():
+            repos[name] = PgRepository(db, org_uuid, org_slug, TableSpec(table, rec_cls, id_field, columns))
+        return cls(repos)

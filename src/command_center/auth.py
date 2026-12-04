@@ -60,6 +60,14 @@ class AuthConfig:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "AuthConfig":
         env = os.environ if env is None else env
+        issuer = (env.get("CC_AUTH_ISSUER_URL") or "").rstrip("/")
+        if issuer:
+            # Command Center bridge: its server signs short-lived HS256 tokens with a shared secret and
+            # this exact issuer. No JWKS: asymmetric tokens are not accepted in this mode.
+            secret = env.get("CC_AUTH_JWT_SECRET") or ""
+            if len(secret) < 32:
+                raise ConfigurationError("CC_AUTH_JWT_SECRET must be set (at least 32 characters) with CC_AUTH_ISSUER_URL")
+            return cls(issuer=issuer, audience=env.get("CC_JWT_AUDIENCE", "authenticated"), hs256_secret=secret)
         base = (env.get("CC_SUPABASE_URL") or "").rstrip("/")
         if not base:
             raise ConfigurationError("CC_SUPABASE_URL is not set")

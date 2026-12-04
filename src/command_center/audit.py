@@ -125,6 +125,20 @@ class EventType(StrEnum):
     RISK_OVERRIDDEN_BY_POLICY = "risk.overridden_by_policy"
     RISK_DECLARED_HIGHER_THAN_POLICY = "risk.declared_higher_than_policy"
 
+    # operational AI employees (workforce package)
+    CAMPAIGN_CREATED = "campaign.created"
+    CAMPAIGN_UPDATED = "campaign.updated"
+    CALL_PLACED = "call.placed"
+    CALL_COMPLETED = "call.completed"
+    LEAD_HANDED_OFF = "lead.handed_off"
+    LEAD_UPDATED = "lead.updated"
+    MESSAGE_SENT = "message.sent"
+    MESSAGE_RECEIVED = "message.received"
+    EMPLOYEE_UPDATED = "employee.updated"
+    REPORT_REQUESTED = "report.requested"
+    REPORT_SUBMITTED = "report.submitted"
+    REPORT_ESCALATED = "report.escalated"
+
 
 def _json_default(value: Any) -> Any:
     if isinstance(value, datetime):

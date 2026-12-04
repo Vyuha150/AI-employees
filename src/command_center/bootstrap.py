@@ -84,6 +84,7 @@ def build_deployment(env: Mapping[str, str] | None = None, *, config_dir: Any = 
     from .http_api import HttpApi
     from .model_providers import ProviderRegistry
     from .system import CommandCenter
+    from .workforce import attach_workforce
 
     env = dict(os.environ if env is None else env)
     cfg = load_config(config_dir, env=env)
@@ -114,6 +115,7 @@ def build_deployment(env: Mapping[str, str] | None = None, *, config_dir: Any = 
         org = ensure_organization(db, pol.organization_id, pol.name, pol.timezone, pol.currency)
         cc = CommandCenter.from_config(cfg, providers=providers, repositories=PgRepositories(db, org, pol.organization_id),
                                        clock=clock)
+        attach_workforce(cc, cfg, providers, env, db=db, org_uuid=org, config_dir=config_dir)
         tenants.register(cc)
         queue = PgJobQueue(db, JobQueueRules(safe_to_reclaim=agent_run_reclaim_policy(tenants)), clock=clock)
         directory = directory or PgMembershipDirectory(db)
@@ -121,11 +123,13 @@ def build_deployment(env: Mapping[str, str] | None = None, *, config_dir: Any = 
     else:
         from .auth import InMemoryMembershipDirectory
         cc = CommandCenter.from_config(cfg, providers=providers, clock=clock)
+        attach_workforce(cc, cfg, providers, env, config_dir=config_dir)
         tenants.register(cc)
         queue = InMemoryJobQueue(JobQueueRules(safe_to_reclaim=agent_run_reclaim_policy(tenants)), clock=clock)
         directory = directory or InMemoryMembershipDirectory()
         limiter = InMemoryRateLimiter(clock)
-    if verifier is None and env.get("CC_SUPABASE_URL"):
+    ensure_service_member(env, cc.policy.organization_id, directory, db)
+    if verifier is None and (env.get("CC_SUPABASE_URL") or env.get("CC_AUTH_ISSUER_URL")):
         from .auth import AuthConfig, TokenVerifier
         verifier = TokenVerifier(AuthConfig.from_env(env))
     if prod and verifier is None:
@@ -134,6 +138,40 @@ def build_deployment(env: Mapping[str, str] | None = None, *, config_dir: Any = 
     dep = Deployment(cfg, tenants, queue, directory, limiter, api, None, db, providers, env)
     dep.http = HttpApi(api, verifier, directory, limiter, health=dep.ready, production=prod)
     return dep
+
+
+SERVICE_ROLES = ("FOUNDER", "MANAGER")
+SERVICE_PERMISSIONS = ("api:user", "approvals:user", "audit:read", "alerts:write", "changes:write", "commands:org",
+                       "commands:user", "operations:read", "outputs:review", "performance:read",
+                       "recommendations:decide", "runs:cancel", "runs:org", "tasks:write",
+                       "workforce:read", "workforce:manage", "workforce:approve")
+
+
+def ensure_service_member(env: Mapping[str, str], org: str, directory: Any, db: Any) -> None:
+    """The Command Center talks to this API as one service account (CC_SERVICE_USER_ID, a UUID). The
+    Command Center decides which of its own users may use these pages; this account carries the
+    roles and permissions the API checks."""
+    uid = env.get("CC_SERVICE_USER_ID")
+    if not uid:
+        return
+    import uuid as _uuid
+    try:
+        uid = str(_uuid.UUID(uid))
+    except ValueError:
+        raise ConfigurationError("CC_SERVICE_USER_ID must be a UUID") from None
+    if db is not None:
+        from .pg.membership import add_member
+        with db.cursor() as cur:
+            cur.execute("SELECT id FROM organizations WHERE slug = %s", (org,))
+            row = cur.fetchone()
+        if row is None:
+            raise ConfigurationError(f"organization {org!r} does not exist in the database")
+        add_member(db, str(row[0]), uid, {r: list(SERVICE_PERMISSIONS) for r in SERVICE_ROLES},
+                   "Command Center", granted_by="service-bootstrap")
+        return
+    from .auth import Membership
+    if not any(m.organization_id == org for m in directory.memberships(uid)):
+        directory.add(Membership(org, uid, frozenset(SERVICE_ROLES), frozenset(SERVICE_PERMISSIONS), "Command Center"))
 
 
 # ---------------------------------------------------------------------------------------
@@ -293,6 +331,7 @@ def run_scheduler(dep: Deployment, stop: threading.Event, *, lock: Any = None, t
             if leader:
                 for r in sched.tick():
                     log.info("schedule", extra={"job": r.job_id, "status": r.status.value, "reason": r.reason})
+                workforce_tick(dep)
                 ticks += 1
             elif max_ticks is not None:
                 ticks += 1
@@ -300,6 +339,28 @@ def run_scheduler(dep: Deployment, stop: threading.Event, *, lock: Any = None, t
     finally:
         lock.release()
     return ticks
+
+
+def workforce_tick(dep: Deployment) -> None:
+    for cc in dep.tenants.tenants.values():
+        if getattr(cc, "workforce", None) is None:
+            continue
+        try:
+            done = cc.workforce.tick()
+            if done:
+                log.info("workforce", extra={"organization_id": cc.policy.organization_id, "result": str(done)[:500]})
+        except Exception:
+            log.exception("workforce tick failed")
+
+
+def start_workforce_thread(dep: Deployment, stop: threading.Event, every: float = 30.0) -> threading.Thread:
+    """Development without a database has no separate scheduler process: tick inside `serve`."""
+    def loop() -> None:
+        while not stop.wait(every):
+            workforce_tick(dep)
+    t = threading.Thread(target=loop, name="workforce-tick", daemon=True)
+    t.start()
+    return t
 
 
 def _heartbeat(dep: Deployment, process_id: str, kind: str, leader: bool) -> None:
@@ -329,7 +390,14 @@ def serve(dep: Deployment, host: str, port: int) -> None:
         raise ConfigurationError("uvicorn is required: pip install 'ai-command-center[api]'") from None
     from .asgi import AsgiApp
     origins = tuple(o.strip() for o in dep.env.get("CC_CORS_ORIGINS", "").split(",") if o.strip())
-    app = AsgiApp(dep.http, cors_origins=origins)
+    app: Any = AsgiApp(dep.http, cors_origins=origins)
+    try:                                   # phone calls and WhatsApp webhooks (the `voice` extra)
+        from .workforce.voice import create_voice_app, mount
+        app = mount(app, create_voice_app(lambda: getattr(dep.cc, "workforce", None), dict(dep.env)))
+    except ImportError:
+        log.warning("voice extra not installed: /voice and /webhooks are disabled (pip install 'ai-command-center[voice]')")
+    if dep.db is None and str(dep.env.get("CC_WORKFORCE_TICK_IN_SERVE", "1")) != "0":
+        start_workforce_thread(dep, threading.Event())   # no separate scheduler process in development
     uvicorn.run(app, host=host, port=port, log_config=None, timeout_graceful_shutdown=20, proxy_headers=True)
 
 

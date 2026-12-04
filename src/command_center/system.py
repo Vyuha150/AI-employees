@@ -81,6 +81,7 @@ class CommandCenter:
     sources_repo: Any = None
     repositories: Any = None
     conversations: Any = None
+    workforce: Any = None              # operational AI employees (workforce.service.WorkforceService)
 
     def workflow_engine(self) -> Any:
         from .workflows import WorkflowEngine

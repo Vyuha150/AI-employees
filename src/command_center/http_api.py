@@ -175,6 +175,7 @@ class Ctx:
     query: Mapping[str, str]
     body: dict
     request_id: str
+    headers: Mapping[str, str] = field(default_factory=dict)
 
     def q_int(self, name: str, default: int, maximum: int = 500) -> int:
         try:
@@ -398,7 +399,13 @@ def build_routes() -> list[Route]:
         R("GET", "/v1/events", lambda c: a(c).events_since(p(c), after=c.q_int("after", 0, 10**15),
                                                             limit=max(1, c.q_int("limit", 100, 500))),
           "Realtime events after a cursor (polling / reconnect)", "realtime", query=("after", "limit"), response="page"),
+        *workforce_routes(),
     ]
+
+
+def workforce_routes() -> list[Route]:
+    from .workforce.routes import build_workforce_routes
+    return build_workforce_routes()
 
 
 def _need_perm(c: Ctx, perm: str, value: Any) -> Any:
@@ -535,7 +542,7 @@ class HttpApi:
                     raise ApiError(422, code, "invalid request", {"errors": errors})
             elif req.body and req.body.strip() and req.method == "GET":
                 raise ApiError(422, "VALIDATION_FAILED", "GET requests take no body")
-            result = route.handler(Ctx(principal, self.api, params, req.query, body, rid))
+            result = route.handler(Ctx(principal, self.api, params, req.query, body, rid, req.headers))
             if isinstance(result, tuple):
                 data, extra = result
                 meta.update(extra)

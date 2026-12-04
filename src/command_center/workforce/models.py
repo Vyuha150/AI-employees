@@ -1,0 +1,254 @@
+"""Records for the two operational AI employees.
+
+Client caller: a Campaign is one uploaded client list. Each row becomes a Contact. Every dial is a
+CallAttempt. Interested contacts are handed to the human telecaller (handoff fields on Contact).
+
+Employee reports: an Employee belongs to a team. Each working day every active employee gets one
+DailyReport, which moves REQUESTED -> SUBMITTED (or LATE / MISSING / EXCUSED).
+
+Every message sent or received on any channel is stored (OutboundMessage, InboundMessage), so the
+Command Center can show exactly what went out, to whom and whether it was real or simulated.
+
+All records are frozen dataclasses with `organization_id` and `version`, the shape the shared
+repositories (in-memory and PostgreSQL) require.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from enum import StrEnum
+from typing import Any, Mapping
+
+
+# ---------------------------------------------------------------------------------------
+# client caller
+# ---------------------------------------------------------------------------------------
+class CampaignStatus(StrEnum):
+    DRAFT = "DRAFT"              # uploaded; a manager must approve before any call is placed
+    RUNNING = "RUNNING"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"      # every contact reached a final state
+    CANCELLED = "CANCELLED"
+
+
+class ContactStatus(StrEnum):
+    PENDING = "PENDING"          # not called yet
+    IN_CALL = "IN_CALL"          # a call is placed or in progress
+    RETRY = "RETRY"              # no answer / busy / unclear; will be called again after the retry gap
+    DONE = "DONE"                # final outcome reached
+    INVALID = "INVALID"          # unusable phone number
+    DO_NOT_CALL = "DO_NOT_CALL"  # asked not to be contacted, or wrong number
+
+
+class CallOutcome(StrEnum):
+    INTERESTED = "INTERESTED"            # asked for price, wants a demo, or asked to be called back
+    NOT_INTERESTED = "NOT_INTERESTED"
+    NO_ANSWER = "NO_ANSWER"
+    BUSY = "BUSY"
+    UNCLEAR = "UNCLEAR"                  # conversation happened but no clear answer
+    WRONG_NUMBER = "WRONG_NUMBER"
+    DO_NOT_CALL = "DO_NOT_CALL"
+    FAILED = "FAILED"                    # technical failure
+
+
+class InterestReason(StrEnum):
+    PRICE = "PRICE"
+    DEMO = "DEMO"
+    CALL_BACK = "CALL_BACK"
+    OTHER = "OTHER"
+
+
+class CallStatus(StrEnum):
+    PLACED = "PLACED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    NO_ANSWER = "NO_ANSWER"
+    BUSY = "BUSY"
+    FAILED = "FAILED"
+
+
+class HandoffStatus(StrEnum):
+    NONE = "NONE"
+    OPEN = "OPEN"                # telecaller notified, not yet contacted
+    CONTACTED = "CONTACTED"
+    WON = "WON"
+    LOST = "LOST"
+
+
+@dataclass(frozen=True)
+class Campaign:
+    campaign_id: str
+    organization_id: str
+    name: str
+    pitch: str                                   # what this campaign offers; feeds the call script
+    source_file: str
+    status: CampaignStatus
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    total_contacts: int = 0
+    skipped_rows: int = 0
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class Contact:
+    contact_id: str
+    organization_id: str
+    campaign_id: str
+    row_number: int
+    name: str
+    phone: str                                   # E.164, e.g. +919876543210
+    created_at: datetime
+    updated_at: datetime
+    company: str | None = None
+    email: str | None = None
+    extra: Mapping[str, Any] = field(default_factory=dict)       # any other spreadsheet columns
+    status: ContactStatus = ContactStatus.PENDING
+    attempts: int = 0
+    next_attempt_at: datetime | None = None
+    last_outcome: CallOutcome | None = None
+    interest_reason: InterestReason | None = None
+    summary: str | None = None
+    callback_time: str | None = None             # what the client said, e.g. "tomorrow after 4 pm"
+    followup_sent: bool = False
+    handoff_status: HandoffStatus = HandoffStatus.NONE
+    handoff_at: datetime | None = None
+    handoff_note: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class CallAttempt:
+    call_id: str
+    organization_id: str
+    campaign_id: str
+    contact_id: str
+    attempt_no: int
+    provider: str                                # plivo | simulated | dry_run
+    status: CallStatus
+    created_at: datetime
+    provider_call_id: str | None = None
+    answered_at: datetime | None = None
+    ended_at: datetime | None = None
+    duration_seconds: int | None = None
+    hangup_cause: str | None = None
+    transcript: tuple[Mapping[str, str], ...] = ()      # ({"role": "assistant"|"client", "text": ...}, ...)
+    outcome: CallOutcome | None = None
+    interest_reason: InterestReason | None = None
+    summary: str | None = None
+    classified_by: str | None = None             # gemini | rules
+    error: str | None = None
+    version: int = 0
+
+
+# ---------------------------------------------------------------------------------------
+# employee reports
+# ---------------------------------------------------------------------------------------
+class ReportStatus(StrEnum):
+    REQUESTED = "REQUESTED"
+    SUBMITTED = "SUBMITTED"
+    LATE = "LATE"                # submitted after the deadline
+    MISSING = "MISSING"          # escalated: nothing received
+    EXCUSED = "EXCUSED"          # on leave / holiday
+
+
+@dataclass(frozen=True)
+class Employee:
+    employee_id: str
+    organization_id: str
+    name: str
+    team: str
+    created_at: datetime
+    updated_at: datetime
+    phone: str | None = None                     # E.164
+    email: str | None = None
+    is_team_lead: bool = False
+    active: bool = True
+    on_leave_until: date | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class DailyReport:
+    report_id: str
+    organization_id: str
+    employee_id: str
+    report_date: date
+    status: ReportStatus
+    requested_at: datetime
+    reminders_sent: int = 0
+    last_reminder_at: datetime | None = None
+    submitted_at: datetime | None = None
+    channel: str | None = None                   # whatsapp | email | manual
+    raw_text: str | None = None
+    done: tuple[str, ...] = ()
+    planned: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+    summary: str | None = None
+    parsed_by: str | None = None                 # gemini | rules
+    escalated_at: datetime | None = None
+    version: int = 0
+
+
+# ---------------------------------------------------------------------------------------
+# messages
+# ---------------------------------------------------------------------------------------
+class Channel(StrEnum):
+    WHATSAPP = "WHATSAPP"
+    EMAIL = "EMAIL"
+
+
+class MessagePurpose(StrEnum):
+    CLIENT_FOLLOWUP = "CLIENT_FOLLOWUP"
+    TELECALLER_HANDOFF = "TELECALLER_HANDOFF"
+    DIRECTOR_SUMMARY = "DIRECTOR_SUMMARY"
+    REPORT_REQUEST = "REPORT_REQUEST"
+    REPORT_REMINDER = "REPORT_REMINDER"
+    REPORT_ESCALATION = "REPORT_ESCALATION"
+    REPORT_ACK = "REPORT_ACK"
+
+
+class DeliveryStatus(StrEnum):
+    SENT = "SENT"                # accepted by the provider
+    SIMULATED = "SIMULATED"      # channel not configured: recorded, nothing left the system
+    SKIPPED = "SKIPPED"          # no address or no approved template for this purpose
+    FAILED = "FAILED"
+
+
+@dataclass(frozen=True)
+class OutboundMessage:
+    message_id: str
+    organization_id: str
+    channel: Channel
+    to: str
+    purpose: MessagePurpose
+    body: str
+    status: DeliveryStatus
+    created_at: datetime
+    subject: str | None = None
+    template: str | None = None
+    provider_message_id: str | None = None
+    error: str | None = None
+    related_type: str | None = None              # contact | employee | report | campaign
+    related_id: str | None = None
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class InboundMessage:
+    message_id: str
+    organization_id: str
+    channel: Channel
+    sender: str                                  # phone (E.164) or email address
+    body: str
+    received_at: datetime
+    provider_message_id: str | None = None
+    subject: str | None = None
+    matched_type: str | None = None              # employee | contact | None (unknown sender)
+    matched_id: str | None = None
+    handled_as: str | None = None                # daily_report | client_reply | ignored
+    version: int = 0

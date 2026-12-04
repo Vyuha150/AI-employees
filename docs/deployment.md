@@ -45,7 +45,11 @@
 | `CC_JWT_AUDIENCE` | optional | Defaults to `authenticated` |
 | `CC_CORS_ORIGINS` | yes, for a browser | Comma-separated exact origins, such as the Lovable preview and production URLs |
 | `CC_SCHEDULER_USER_ID` | for scheduled agent workflows | The user id of a service-account member; its roles come from membership |
-| `ANTHROPIC_API_KEY` | production | Model provider key (server only) |
+| `CC_AUTH_ISSUER_URL` | instead of Supabase | Command Center bridge: the exact `iss` its server puts in the short-lived HS256 tokens it mints |
+| `CC_AUTH_JWT_SECRET` | with the bridge | Shared HS256 secret (32+ characters); the same value is set on the Command Center server |
+| `CC_SERVICE_USER_ID` | with the bridge | UUID of the service account the Command Center calls as; it is created with FOUNDER and MANAGER roles. The person acting is sent in `X-Acting-User` and written to the audit log |
+| `GEMINI_API_KEY` | production | Model provider key (server only). Used by the agents and by the live voice bot |
+| `ANTHROPIC_API_KEY` | optional | Only if a model profile is switched back to Claude |
 | `CC_API_HOST`, `CC_API_PORT`, `CC_LOG_LEVEL` | optional | Bind address (`0.0.0.0:8080`) and log level |
 
 The backend never needs the Supabase **service-role key**, and the frontend must never be given one.
@@ -92,3 +96,30 @@ organization's audit log, are scoped to the caller's server-side membership, and
 allow-listed `payload_summary`. Reconnecting with `Last-Event-ID` (or `?after=<id>`) resumes without gaps.
 `GET /v1/events?after=` is the polling equivalent. Supabase Realtime on raw tables is **not** used. Do not
 enable it on governed tables: application authorization would be bypassed and unfiltered rows would stream.
+
+
+## AI employees: client caller and daily reports
+
+Settings live in `workforce.yaml` (copy it into `CC_CONFIG_DIR` and fill every `PLACEHOLDER`). Install the
+extras on the server: `pip install 'ai-command-center[postgres,api,gemini,workforce,voice]'`.
+
+`ai-command-center serve` also serves `/voice/*` (Plivo answer/hangup callbacks and the audio WebSocket)
+and `/webhooks/whatsapp` when the `voice` extra is installed. The scheduler process runs the agents'
+periodic work (dialing rounds, report requests, reminders, escalation, email inbox) every 30 seconds; in
+development without a database the API process runs it itself.
+
+| Variable | Needed for | Purpose |
+|---|---|---|
+| `CC_PUBLIC_BASE_URL` | calls, webhooks | Public `https://` address of this API (Plivo and Meta call it back) |
+| `CC_WEBHOOK_SECRET` | calls | Signs the per-call callback URLs. Set it so URLs stay valid across restarts |
+| `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, `PLIVO_FROM_NUMBER` | calls | Without them calls are simulated only |
+| `GEMINI_LIVE_MODEL`, `GEMINI_LIVE_VOICE` | calls, optional | Live voice model and voice (defaults `models/gemini-3.8-live`, `Aoede`) |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta Cloud API. Business-initiated messages also need approved templates in `workforce.yaml` |
+| `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | WhatsApp replies | Webhook signature check and the subscribe handshake |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | email | Outgoing mail (same names as the Command Center) |
+| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | email replies | Reads report replies from the inbox |
+
+Reverse proxy: the audio stream is a WebSocket, so the proxy for this API must pass upgrades, for example
+in nginx `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade";
+proxy_read_timeout 600s;`. On a shared server, add a new server block for this API only and leave other
+sites untouched.

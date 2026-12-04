@@ -1,0 +1,221 @@
+"""Gemini-backed understanding: what happened on a call, and what an employee's report says.
+
+Each function asks the model for JSON matching a small schema and validates the answer. If no model
+is configured, or the model fails or answers out of contract, simple keyword rules take over and the
+result says so (`by="rules"`), so a missing API key never stops the agents.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from typing import Any, Mapping, Sequence
+
+from ..model_providers import ModelProvider, ModelProviderError, ModelSession
+from .models import CallOutcome, InterestReason
+
+log = logging.getLogger("command_center.workforce.ai")
+
+
+@dataclass(frozen=True)
+class ModelHandle:
+    provider: ModelProvider
+    model: str
+    max_tokens: int = 2000
+    effort: str | None = "low"
+
+
+@dataclass(frozen=True)
+class CallVerdict:
+    outcome: CallOutcome
+    interest_reason: InterestReason | None
+    summary: str
+    callback_time: str | None
+    by: str
+
+
+@dataclass(frozen=True)
+class ParsedReport:
+    is_report: bool
+    done: tuple[str, ...]
+    planned: tuple[str, ...]
+    blockers: tuple[str, ...]
+    summary: str
+    by: str
+
+
+def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapping[str, Any]) -> dict | None:
+    if handle is None:
+        return None
+    session = ModelSession(getattr(handle.provider, "name", "model"), handle.model, handle.max_tokens, handle.effort,
+                           system)
+    try:
+        turn = handle.provider.generate_structured(session, prompt, schema)
+    except ModelProviderError as exc:
+        log.warning("model call failed; using rules", extra={"error": str(exc)})
+        return None
+    text = (turn.text or "").strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        return json.loads(m.group(0) if m else text)
+    except (json.JSONDecodeError, AttributeError):
+        log.warning("model returned non-JSON; using rules")
+        return None
+
+
+# ---------------------------------------------------------------------------------------
+# calls
+# ---------------------------------------------------------------------------------------
+CALL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "outcome": {"type": "string", "enum": ["INTERESTED", "NOT_INTERESTED", "UNCLEAR", "WRONG_NUMBER", "DO_NOT_CALL"]},
+        "interest_reason": {"type": ["string", "null"], "enum": ["PRICE", "DEMO", "CALL_BACK", "OTHER", None]},
+        "summary": {"type": "string"},
+        "callback_time": {"type": ["string", "null"]},
+    },
+    "required": ["outcome", "interest_reason", "summary", "callback_time"],
+}
+
+CALL_SYSTEM = """You review transcripts of short sales calls made by an AI assistant and label the outcome.
+Rules:
+- INTERESTED: the client asked about price or fees, asked for a demo or meeting, or asked to be called back later.
+  Set interest_reason to PRICE, DEMO or CALL_BACK (OTHER for any other clear interest).
+- NOT_INTERESTED: the client clearly declined.
+- WRONG_NUMBER: the person is not the intended client or organisation.
+- DO_NOT_CALL: the client asked never to be contacted again.
+- UNCLEAR: the call ended without a clear answer (dropped, very short, only greetings).
+- summary: one or two plain sentences a human telecaller can act on. Never invent details.
+- callback_time: the time the client asked to be called back, in their words, else null.
+Answer with JSON only."""
+
+
+def transcript_text(turns: Sequence[Mapping[str, str]]) -> str:
+    return "\n".join(f"{'AI' if t.get('role') == 'assistant' else 'Client'}: {t.get('text', '').strip()}"
+                     for t in turns if t.get("text"))
+
+
+_PRICE = re.compile(r"\b(price|pricing|cost|costs|fee|fees|charges?|how much|rate|quotation|quote|budget)\b", re.I)
+_DEMO = re.compile(r"\b(demo|demonstration|meeting|presentation|show me|visit|come and)\b", re.I)
+_CALLBACK = re.compile(r"\b(call (me )?(back|later|tomorrow)|busy now|in a meeting|later today|after \d|next week)\b", re.I)
+_NO = re.compile(r"\b(not interested|no thanks|no thank you|don'?t need|not required|not now|we already have)\b", re.I)
+_DNC = re.compile(r"\b(don'?t call|do not call|stop calling|remove (my|this) number|never call)\b", re.I)
+_WRONG = re.compile(r"\b(wrong number|no such|not (him|her|the person)|you have the wrong)\b", re.I)
+
+
+def classify_call(handle: ModelHandle | None, turns: Sequence[Mapping[str, str]], pitch: str) -> CallVerdict:
+    client_said = " ".join(t.get("text", "") for t in turns if t.get("role") != "assistant").strip()
+    if not client_said:
+        return CallVerdict(CallOutcome.UNCLEAR, None, "The client did not say anything on the call.", None, "rules")
+    data = _ask_json(handle, CALL_SYSTEM, f"What we offered:\n{pitch}\n\nTranscript:\n{transcript_text(turns)}",
+                     CALL_SCHEMA)
+    if data is not None:
+        try:
+            outcome = CallOutcome(str(data["outcome"]))
+            if outcome in (CallOutcome.NO_ANSWER, CallOutcome.BUSY, CallOutcome.FAILED):
+                raise ValueError("transport outcomes are not the model's to decide")
+            reason = InterestReason(data["interest_reason"]) if data.get("interest_reason") else None
+            if outcome is CallOutcome.INTERESTED and reason is None:
+                reason = InterestReason.OTHER
+            if outcome is not CallOutcome.INTERESTED:
+                reason = None
+            summary = str(data.get("summary") or "").strip()[:600] or "No summary."
+            cb = str(data["callback_time"]).strip()[:120] if data.get("callback_time") else None
+            return CallVerdict(outcome, reason, summary, cb, "gemini")
+        except (KeyError, ValueError):
+            log.warning("model answer out of contract; using rules")
+    return _rules_call(client_said)
+
+
+def _rules_call(text: str) -> CallVerdict:
+    snippet = text[:200]
+    if _DNC.search(text):
+        return CallVerdict(CallOutcome.DO_NOT_CALL, None, f"Asked not to be called again. Client said: \"{snippet}\"", None, "rules")
+    if _WRONG.search(text):
+        return CallVerdict(CallOutcome.WRONG_NUMBER, None, f"Wrong number. Client said: \"{snippet}\"", None, "rules")
+    for rx, reason in ((_PRICE, InterestReason.PRICE), (_DEMO, InterestReason.DEMO), (_CALLBACK, InterestReason.CALL_BACK)):
+        if rx.search(text):
+            return CallVerdict(CallOutcome.INTERESTED, reason, f"Interested ({reason.value.lower().replace('_', ' ')}). "
+                               f"Client said: \"{snippet}\"", None, "rules")
+    if _NO.search(text):
+        return CallVerdict(CallOutcome.NOT_INTERESTED, None, f"Not interested. Client said: \"{snippet}\"", None, "rules")
+    if re.search(r"\b(yes|sure|interested|tell me more|okay send|send (me )?details)\b", text, re.I):
+        return CallVerdict(CallOutcome.INTERESTED, InterestReason.OTHER, f"Showed interest. Client said: \"{snippet}\"",
+                           None, "rules")
+    return CallVerdict(CallOutcome.UNCLEAR, None, f"No clear answer. Client said: \"{snippet}\"", None, "rules")
+
+
+# ---------------------------------------------------------------------------------------
+# client WhatsApp replies
+# ---------------------------------------------------------------------------------------
+def classify_reply(handle: ModelHandle | None, text: str, pitch: str) -> CallVerdict:
+    return classify_call(handle, [{"role": "client", "text": text}], pitch)
+
+
+# ---------------------------------------------------------------------------------------
+# daily reports
+# ---------------------------------------------------------------------------------------
+REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "is_report": {"type": "boolean"},
+        "done": {"type": "array", "items": {"type": "string"}},
+        "planned": {"type": "array", "items": {"type": "string"}},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
+    },
+    "required": ["is_report", "done", "planned", "blockers", "summary"],
+}
+
+REPORT_SYSTEM = """You read daily work reports that employees send by WhatsApp or email.
+Extract short bullet items, in the employee's own meaning, without inventing anything:
+- done: work completed today
+- planned: what they plan to do next
+- blockers: problems or help needed (empty if none)
+- summary: one sentence for the director
+- is_report: false if the message is not a work report at all (for example only "ok", "hi", or a question)
+Answer with JSON only."""
+
+
+def parse_report(handle: ModelHandle | None, text: str, employee_name: str, team: str) -> ParsedReport:
+    text = text.strip()
+    data = _ask_json(handle, REPORT_SYSTEM, f"Employee: {employee_name} (team: {team})\nMessage:\n{text}",
+                     REPORT_SCHEMA)
+    if data is not None:
+        try:
+            clean = lambda k: tuple(str(x).strip()[:300] for x in (data.get(k) or []) if str(x).strip())[:20]
+            return ParsedReport(bool(data["is_report"]), clean("done"), clean("planned"), clean("blockers"),
+                                str(data.get("summary") or "").strip()[:400], "gemini")
+        except (KeyError, TypeError):
+            log.warning("model answer out of contract; using rules")
+    return _rules_report(text)
+
+
+_SECTION = re.compile(r"^\s*(done|completed|today|work done|tasks done|planned|plan|tomorrow|next|blockers?|issues?|"
+                      r"problems?|challenges?)\s*[:\-]\s*(.*)$", re.I)
+
+
+def _rules_report(text: str) -> ParsedReport:
+    words = re.findall(r"\w+", text)
+    if len(words) < 4:
+        return ParsedReport(False, (), (), (), "", "rules")
+    buckets: dict[str, list[str]] = {"done": [], "planned": [], "blockers": []}
+    current = "done"
+    for raw in text.splitlines():
+        line = raw.strip(" -*•\t")
+        if not line:
+            continue
+        m = _SECTION.match(line)
+        if m:
+            key = m.group(1).lower()
+            current = "planned" if key in ("planned", "plan", "tomorrow", "next") else \
+                "blockers" if key.startswith(("blocker", "issue", "problem", "challenge")) else "done"
+            line = m.group(2).strip()
+            if not line:
+                continue
+        buckets[current].append(line[:300])
+    first = (buckets["done"] or buckets["planned"] or [text])[0]
+    return ParsedReport(True, tuple(buckets["done"]), tuple(buckets["planned"]), tuple(buckets["blockers"]),
+                        first[:200], "rules")

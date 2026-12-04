@@ -1,0 +1,55 @@
+# Settings for the two operational AI employees: the client caller and the employee report collector.
+# Copy this file into your CC_CONFIG_DIR and fill in every value marked PLACEHOLDER.
+# Secrets (API keys, tokens, passwords) never go here: they are read from environment variables.
+
+organization_name: Vyuha Innovation Foundation
+timezone: Asia/Kolkata
+language: en                         # calls and messages are in English for now
+
+# People the agents report to. Phone numbers in E.164 (+91...).
+contacts:
+  director:   {name: PLACEHOLDER, phone: null, email: null}
+  telecaller: {name: PLACEHOLDER, phone: null, email: null}
+
+# ------------------------------------------------------------------ client caller
+outreach:
+  assistant_name: Aditi              # the name the AI introduces itself with; it always says it is an AI assistant
+  pitch: >-
+    PLACEHOLDER: what we are offering, in two or three sentences. Each campaign can add its own pitch.
+  call_hours: {start: "10:00", end: "19:00"}
+  call_days: [MON, TUE, WED, THU, FRI, SAT]
+  max_attempts: 3                    # dials per contact, counting no-answer and busy
+  retry_after_hours: 24
+  max_concurrent_calls: 2
+  daily_call_limit: 60               # hard cap on dials per day (budget guard)
+  max_call_seconds: 240              # the call is ended after this
+  stale_call_minutes: 15             # a call with no result after this is marked FAILED
+  summary_time: "19:30"              # daily summary to the director
+  followup:                          # WhatsApp after a conversation (needs an approved Meta template)
+    send_for: [INTERESTED, NOT_INTERESTED, UNCLEAR, NO_ANSWER]
+
+# ------------------------------------------------------------------ employee reports
+reports:
+  teams: [IT, Sales, CSR, Influencer Board, College Club]
+  working_days: [MON, TUE, WED, THU, FRI, SAT]
+  request_time: "17:30"              # ask everyone for today's report
+  deadline: "19:00"                  # after this a report counts as LATE
+  reminder_times: ["19:30", "21:00"]
+  escalate_time: "09:00"             # next working morning: anything still missing goes to the director
+  escalate_to_team_lead_first: true
+  channels: [WHATSAPP, EMAIL]        # how requests and reminders are sent
+  holidays: []                       # ISO dates, e.g. "2026-12-25"
+
+# ------------------------------------------------------------------ WhatsApp templates
+# Business-initiated WhatsApp messages must use templates approved by Meta. Map each purpose to the
+# approved template name and the order of its {{1}}, {{2}} ... parameters. A purpose without a
+# template falls back to email where an address exists, and is otherwise recorded as SKIPPED.
+whatsapp_templates:
+  CLIENT_FOLLOWUP:    null           # e.g. {name: client_followup, language: en, params: [contact_name, organization_name]}
+  TELECALLER_HANDOFF: null           # e.g. {name: new_lead, language: en, params: [contact_name, phone, summary]}
+  DIRECTOR_SUMMARY:   null
+  REPORT_REQUEST:     null           # e.g. {name: daily_report_request, language: en, params: [employee_name, report_date]}
+  REPORT_REMINDER:    null
+  REPORT_ESCALATION:  null
+
+placeholders: [contacts.director, contacts.telecaller, outreach.pitch]

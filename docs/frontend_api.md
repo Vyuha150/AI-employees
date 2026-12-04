@@ -1037,6 +1037,575 @@ Realtime events after a cursor (polling / reconnect)
 - Response `data`: page object
 - Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
 
+### workforce
+
+#### `GET /v1/workforce/overview`
+
+AI employees: status, channels and today's numbers
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/workforce/tick`
+
+Run everything that is due now (normally automatic)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/workforce/messages`
+
+Messages sent (direction=out) or received (direction=in)
+
+- Authentication: Bearer token
+- Query: `direction`, `purpose`, `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/outreach/campaigns`
+
+Call campaigns (uploaded client lists)
+
+- Authentication: Bearer token
+- Query: `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/outreach/campaigns`
+
+Upload a client list (.xlsx/.csv, base64) as a DRAFT campaign
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "file_base64": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "file_name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "pitch": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "file_base64",
+    "file_name",
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+#### `GET /v1/outreach/campaigns/{campaign_id}`
+
+Campaign with progress
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/outreach/campaigns/{campaign_id}/approve`
+
+Approve a campaign: calls start inside calling hours (workforce:approve)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/outreach/campaigns/{campaign_id}/pause`
+
+Pause a running campaign
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/outreach/campaigns/{campaign_id}/resume`
+
+Resume a paused campaign
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/outreach/campaigns/{campaign_id}/cancel`
+
+Cancel a campaign
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/outreach/contacts`
+
+Contacts (filter by campaign_id, status, outcome, q)
+
+- Authentication: Bearer token
+- Query: `campaign_id`, `status`, `outcome`, `q`, `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/outreach/contacts/{contact_id}`
+
+Contact with calls, transcripts and messages
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/outreach/contacts/{contact_id}/simulate-call`
+
+Test without a phone line: process a typed conversation like a real call
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "transcript": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "transcript"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/outreach/contacts/{contact_id}/call-now`
+
+Place a real call to this contact now (inside calling hours, approved campaign)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/outreach/leads`
+
+Interested clients handed to the telecaller
+
+- Authentication: Bearer token
+- Query: `status`, `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `PATCH /v1/outreach/leads/{contact_id}`
+
+Update a lead (CONTACTED, WON, LOST) with a note
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/outreach/summary`
+
+Send today's call summary to the director now
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/reports/employees`
+
+Employees (filter by team, active)
+
+- Authentication: Bearer token
+- Query: `team`, `active`, `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/reports/employees`
+
+Add an employee
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "is_team_lead": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "team": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "team"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/reports/employees/import`
+
+Import employees from .xlsx/.csv (base64); matches by phone or email
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "file_base64": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "file_name": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_base64",
+    "file_name"
+  ],
+  "type": "object"
+}
+```
+
+#### `PATCH /v1/reports/employees/{employee_id}`
+
+Edit an employee (team, contact details, team lead, active, on_leave_until)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "active": {
+      "type": "boolean"
+    },
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "is_team_lead": {
+      "type": "boolean"
+    },
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "on_leave_until": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "team": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/reports/day`
+
+Every employee's report status for one date (default today)
+
+- Authentication: Bearer token
+- Query: `date`
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/reports/inbound`
+
+Record a report message received outside WhatsApp/email automation (or test one)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "channel": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "sender": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "text": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "channel",
+    "sender",
+    "text"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/reports/{report_id}/excuse`
+
+Mark a report as excused (leave)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/reports/requests/send`
+
+Send today's report requests now
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/reports/reminders/send`
+
+Send reminders now to everyone who has not reported today
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/reports/escalate`
+
+Escalate missing reports now (default: previous working day)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
 ### health
 
 #### `GET /health/live`
