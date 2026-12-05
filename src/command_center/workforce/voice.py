@@ -119,88 +119,116 @@ def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | Non
     return app
 
 
+class CallSession:
+    """Everything one phone conversation needs, built before any audio flows (and testable without a call)."""
+
+    def __init__(self, websocket: Any, call_id: str, call_data: dict[str, Any], brief: dict[str, Any],
+                 env: dict[str, str]):
+        from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+        from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+        from pipecat.audio.vad.silero import SileroVADAnalyzer
+        from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
+        from pipecat.pipeline.pipeline import Pipeline
+        from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+        from pipecat.processors.aggregators.llm_context import LLMContext
+        from pipecat.processors.aggregators.llm_response_universal import (
+            LLMContextAggregatorPair,
+            LLMUserAggregatorParams,
+        )
+        from pipecat.serializers.plivo import PlivoFrameSerializer
+        from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+        from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+        from pipecat.workers.runner import WorkerRunner
+
+        self.call_id, self.brief = call_id, brief
+        self.transcript: list[dict[str, str]] = []
+        self._end_frame = EndWorkerFrame
+        auth_id, auth_token = env.get("PLIVO_AUTH_ID") or None, env.get("PLIVO_AUTH_TOKEN") or None
+        serializer = PlivoFrameSerializer(
+            stream_id=call_data["stream_id"], call_id=call_data.get("call_id"), auth_id=auth_id, auth_token=auth_token,
+            # hanging up through Plivo's API needs the account keys; without them the stream just closes
+            params=PlivoFrameSerializer.InputParams(auto_hang_up=bool(auth_id and auth_token)))
+        self.transport = FastAPIWebsocketTransport(websocket, FastAPIWebsocketParams(
+            audio_in_enabled=True, audio_out_enabled=True, add_wav_header=False, serializer=serializer,
+            session_timeout=brief["max_call_seconds"] + 30))
+
+        async def end_call(params: Any) -> None:
+            await params.result_callback({"status": "ending"})
+            await asyncio.sleep(2.5)                           # let the goodbye finish playing
+            await params.llm.push_frame(EndWorkerFrame(reason="assistant ended the call"))
+
+        self.tools = ToolsSchema(standard_tools=[FunctionSchema(
+            name="end_call", description="End the phone call after saying goodbye.", properties={}, required=[],
+            handler=end_call)])
+        self.llm = GeminiLiveLLMService(
+            api_key=env.get("GEMINI_API_KEY", ""), tools=self.tools,
+            settings=GeminiLiveLLMService.Settings(
+                model=env.get("GEMINI_LIVE_MODEL") or "models/gemini-3.8-live",
+                voice=env.get("GEMINI_LIVE_VOICE") or "Aoede",
+                system_instruction=brief["system_instruction"]))
+        self.context = LLMContext()
+        self.user_agg, self.assistant_agg = LLMContextAggregatorPair(
+            self.context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
+        self.pipeline = Pipeline([self.transport.input(), self.user_agg, self.llm, self.transport.output(),
+                                  self.assistant_agg])
+        self.worker = PipelineWorker(self.pipeline, params=PipelineParams(
+            audio_in_sample_rate=8000, audio_out_sample_rate=8000, enable_usage_metrics=True))
+        self.runner = WorkerRunner(handle_sigint=False)
+
+        @self.user_agg.event_handler("on_user_turn_message_added")
+        async def _user(aggregator: Any, message: Any) -> None:
+            self.add_turn("client", message)
+
+        @self.assistant_agg.event_handler("on_assistant_turn_stopped")
+        async def _assistant(aggregator: Any, message: Any) -> None:
+            self.add_turn("assistant", message)
+
+        @self.transport.event_handler("on_client_connected")
+        async def _connected(t: Any, client: Any) -> None:
+            self.context.add_message({"role": "developer", "content": brief["greeting"]})
+            await self.worker.queue_frames([LLMRunFrame()])
+
+        @self.transport.event_handler("on_client_disconnected")
+        async def _disconnected(t: Any, client: Any) -> None:
+            await self.runner.cancel()
+
+    def add_turn(self, role: str, message: Any) -> None:
+        content = getattr(message, "content", None)
+        if isinstance(message, dict):
+            content = message.get("content")
+        if isinstance(content, list):                          # multi-part messages: keep the text parts
+            content = " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+        if content and str(content).strip():
+            self.transcript.append({"role": role, "text": str(content).strip()})
+
+    async def run(self) -> None:
+        async def time_limit() -> None:
+            await asyncio.sleep(self.brief["max_call_seconds"])
+            log.info("call time limit reached", extra={"call_id": self.call_id})
+            await self.worker.queue_frames([self._end_frame(reason="time limit")])
+
+        await self.runner.add_workers(self.worker)
+        limiter = asyncio.create_task(time_limit())
+        try:
+            await self.runner.run()
+        finally:
+            limiter.cancel()
+
+
 async def run_call(websocket: Any, call_id: str, workforce: Any, env: dict[str, str]) -> None:
     """One phone conversation: Plivo audio <-> Gemini Live, with a transcript for the client caller."""
-    from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
-    from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
-    from pipecat.audio.vad.silero import SileroVADAnalyzer
-    from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
-    from pipecat.pipeline.pipeline import Pipeline
-    from pipecat.pipeline.worker import PipelineParams, PipelineWorker
-    from pipecat.processors.aggregators.llm_context import LLMContext
-    from pipecat.processors.aggregators.llm_response_universal import (
-        LLMContextAggregatorPair,
-        LLMUserAggregatorParams,
-    )
     from pipecat.runner.utils import parse_telephony_websocket
-    from pipecat.serializers.plivo import PlivoFrameSerializer
-    from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
-    from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
-    from pipecat.workers.runner import WorkerRunner
 
-    brief = await asyncio.to_thread(workforce.outreach.call_brief, call_id)
-    _, call_data = await parse_telephony_websocket(websocket)
-    serializer = PlivoFrameSerializer(stream_id=call_data["stream_id"], call_id=call_data["call_id"],
-                                      auth_id=env.get("PLIVO_AUTH_ID", ""), auth_token=env.get("PLIVO_AUTH_TOKEN", ""))
-    transport = FastAPIWebsocketTransport(websocket, FastAPIWebsocketParams(
-        audio_in_enabled=True, audio_out_enabled=True, add_wav_header=False, serializer=serializer,
-        session_timeout=brief["max_call_seconds"] + 30))
-
-    async def end_call(params: Any) -> None:
-        await params.result_callback({"status": "ending"})
-        await asyncio.sleep(2.5)                               # let the goodbye finish playing
-        await params.llm.push_frame(EndWorkerFrame(reason="assistant ended the call"))
-
-    tools = ToolsSchema(standard_tools=[FunctionSchema(
-        name="end_call", description="End the phone call after saying goodbye.", properties={}, required=[],
-        handler=end_call)])
-    llm = GeminiLiveLLMService(
-        api_key=env.get("GEMINI_API_KEY", ""), tools=tools,
-        settings=GeminiLiveLLMService.Settings(
-            model=env.get("GEMINI_LIVE_MODEL") or "models/gemini-3.8-live",
-            voice=env.get("GEMINI_LIVE_VOICE") or "Aoede",
-            system_instruction=brief["system_instruction"]))
-    context = LLMContext()
-    user_agg, assistant_agg = LLMContextAggregatorPair(
-        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
-    pipeline = Pipeline([transport.input(), user_agg, llm, transport.output(), assistant_agg])
-    worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=8000, audio_out_sample_rate=8000,
-                                                            enable_usage_metrics=True))
-    runner = WorkerRunner(handle_sigint=False)
-    transcript: list[dict[str, str]] = []
     started = time.monotonic()
-
-    @user_agg.event_handler("on_user_turn_message_added")
-    async def _user(aggregator: Any, message: Any) -> None:
-        if getattr(message, "content", None):
-            transcript.append({"role": "client", "text": str(message.content)})
-
-    @assistant_agg.event_handler("on_assistant_turn_stopped")
-    async def _assistant(aggregator: Any, message: Any) -> None:
-        if getattr(message, "content", None):
-            transcript.append({"role": "assistant", "text": str(message.content)})
-
-    @transport.event_handler("on_client_connected")
-    async def _connected(t: Any, client: Any) -> None:
-        context.add_message({"role": "developer", "content": brief["greeting"]})
-        await worker.queue_frames([LLMRunFrame()])
-
-    @transport.event_handler("on_client_disconnected")
-    async def _disconnected(t: Any, client: Any) -> None:
-        await runner.cancel()
-
-    async def time_limit() -> None:
-        await asyncio.sleep(brief["max_call_seconds"])
-        log.info("call time limit reached", extra={"call_id": call_id})
-        await worker.queue_frames([EndWorkerFrame(reason="time limit")])
-
-    await runner.add_workers(worker)
-    limiter = asyncio.create_task(time_limit())
+    session: CallSession | None = None
     try:
-        await runner.run()
+        brief = await asyncio.to_thread(workforce.outreach.call_brief, call_id)
+        _, call_data = await parse_telephony_websocket(websocket)
+        session = CallSession(websocket, call_id, call_data, brief, env)
+        await session.run()
     finally:
-        limiter.cancel()
-        await asyncio.to_thread(workforce.outreach.call_finished, call_id, transcript,
+        # always hand over what was said, even if the bot crashed mid-call
+        await asyncio.to_thread(workforce.outreach.call_finished, call_id, session.transcript if session else [],
                                 duration_seconds=int(time.monotonic() - started))
 
 

@@ -193,29 +193,53 @@ def parse_report(handle: ModelHandle | None, text: str, employee_name: str, team
     return _rules_report(text)
 
 
-_SECTION = re.compile(r"^\s*(done|completed|today|work done|tasks done|planned|plan|tomorrow|next|blockers?|issues?|"
-                      r"problems?|challenges?)\s*[:\-]\s*(.*)$", re.I)
+_KEYS = (r"done|completed|today|work done|tasks done|planned|plan|tomorrow|next|blockers?|issues?|problems?|"
+         r"challenges?")
+_SECTION = re.compile(rf"^\s*({_KEYS})\s*[:\-]\s*(.*)$", re.I)
+_INLINE = re.compile(rf"(?<=\S)[\s.;,]*\b({_KEYS})\s*:", re.I)      # "...visits. Tomorrow: ..." on one line
+_NUMBERED = re.compile(r"^\s*([123])[.)]\s*(.*)$")
+_NOTHING = re.compile(r"^(none|no|nil|nothing|na|n/a|no blockers?|no issues?|-)\.?$", re.I)
+
+
+def _bucket(key: str) -> str:
+    key = key.lower()
+    if key in ("planned", "plan", "tomorrow", "next"):
+        return "planned"
+    if key.startswith(("blocker", "issue", "problem", "challenge")):
+        return "blockers"
+    return "done"
 
 
 def _rules_report(text: str) -> ParsedReport:
     words = re.findall(r"\w+", text)
     if len(words) < 4:
         return ParsedReport(False, (), (), (), "", "rules")
+    text = _INLINE.sub(lambda m: "\n" + m.group(1) + ":", text)
+    lines = [raw.strip(" -*•\t") for raw in text.splitlines()]
+    lines = [x for x in lines if x]
+    # replies to "1. done  2. plan  3. blockers" without headings
+    numbered = not any(_SECTION.match(x) for x in lines) and \
+        {m.group(1) for x in lines if (m := _NUMBERED.match(x))} >= {"1", "2"}
     buckets: dict[str, list[str]] = {"done": [], "planned": [], "blockers": []}
     current = "done"
-    for raw in text.splitlines():
-        line = raw.strip(" -*•\t")
-        if not line:
-            continue
+    for line in lines:
         m = _SECTION.match(line)
+        n = _NUMBERED.match(line) if numbered else None
         if m:
-            key = m.group(1).lower()
-            current = "planned" if key in ("planned", "plan", "tomorrow", "next") else \
-                "blockers" if key.startswith(("blocker", "issue", "problem", "challenge")) else "done"
-            line = m.group(2).strip()
-            if not line:
-                continue
-        buckets[current].append(line[:300])
-    first = (buckets["done"] or buckets["planned"] or [text])[0]
+            current, line = _bucket(m.group(1)), m.group(2).strip()
+        elif n:
+            current, line = {"1": "done", "2": "planned", "3": "blockers"}[n.group(1)], n.group(2).strip()
+        for item in re.split(r"\s*;\s*", line):
+            item = item.strip(" .")
+            if item and not (current == "blockers" and _NOTHING.match(item)):
+                buckets[current].append(item[:300])
+    parts = []
+    if buckets["done"]:
+        parts.append("Done: " + "; ".join(buckets["done"]))
+    if buckets["planned"]:
+        parts.append("Next: " + "; ".join(buckets["planned"]))
+    if buckets["blockers"]:
+        parts.append("Blocker: " + "; ".join(buckets["blockers"]))
+    summary = (". ".join(parts) or text.strip())[:400]
     return ParsedReport(True, tuple(buckets["done"]), tuple(buckets["planned"]), tuple(buckets["blockers"]),
-                        first[:200], "rules")
+                        summary, "rules")

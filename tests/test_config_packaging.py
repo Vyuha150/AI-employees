@@ -143,7 +143,13 @@ def test_wheel_installs_and_runs_outside_checkout(tmp_path):
     wheel = next(wheel_dir.glob("*.whl"))
     env_dir = tmp_path / "venv"
     venv.EnvBuilder(with_pip=True, system_site_packages=True).create(env_dir)
-    py = env_dir / "bin" / "python"
+    bindir = env_dir / ("Scripts" if os.name == "nt" else "bin")      # venv layout differs on Windows
+    py = bindir / "python"
+    # dependencies come from the environment running the tests (it may itself be a virtualenv)
+    site_dir = subprocess.run([str(py), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    import site
+    (Path(site_dir) / "_test_deps.pth").write_text("\n".join(site.getsitepackages()) + "\n")
     inst = subprocess.run([str(py), "-m", "pip", "install", "--no-deps", "-q", str(wheel)], capture_output=True,
                           text=True, timeout=600)
     assert inst.returncode == 0, inst.stderr
@@ -152,7 +158,8 @@ def test_wheel_installs_and_runs_outside_checkout(tmp_path):
     check = subprocess.run([str(py), "-c", "import command_center, sys; from command_center.resources import resource;"
                             "assert 'site-packages' in command_center.__file__, command_center.__file__;"
                             "assert resource('migrations','0001_core.sql').is_file(); print('ok')"],
-                           cwd=elsewhere, capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+                           cwd=elsewhere, capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "TEMP", "TMP")})
     assert check.returncode == 0 and "ok" in check.stdout, check.stderr
-    out = _cli(["config", "validate", "--env", "development"], elsewhere, script=str(env_dir / "bin" / "ai-command-center"))
+    out = _cli(["config", "validate", "--env", "development"], elsewhere, script=str(bindir / "ai-command-center"))
     assert out.returncode == 0 and "configuration: VALID" in out.stdout, out.stdout + out.stderr

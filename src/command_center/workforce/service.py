@@ -99,9 +99,13 @@ class WorkforceService:
         self._last_email_poll = now
         handled = 0
         for m in inbox.fetch_unseen():
-            if m["text"].strip():
+            if not m["text"].strip():
+                continue
+            try:
                 self.receive(Channel.EMAIL, m["from"], m["text"], subject=m["subject"], provider_id=m["id"] or None)
                 handled += 1
+            except Exception:                  # one bad email must not lose the others (already marked read)
+                log.exception("email handling failed", extra={"sender": m["from"]})
         return {"emails": handled} if handled else None
 
     # ------------------------------------------------------------------ views

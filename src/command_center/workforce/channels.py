@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import imaplib
 import logging
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass, field
@@ -237,6 +238,8 @@ class ImapInbox:
                 msg = email.message_from_bytes(raw, policy=email.policy.default)
                 body = msg.get_body(preferencelist=("plain", "html"))
                 text = body.get_content() if body is not None else ""
+                if body is not None and body.get_content_type() == "text/html":
+                    text = html_to_text(text)
                 sender = email.utils.parseaddr(str(msg.get("From", "")))[1].lower()
                 out.append({"from": sender, "subject": str(msg.get("Subject", "")), "text": strip_quoted(text),
                             "id": str(msg.get("Message-ID", ""))})
@@ -244,13 +247,30 @@ class ImapInbox:
         return out
 
 
+_TAG = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.S | re.I)
+
+
+def html_to_text(html: str) -> str:
+    import html as _html
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", html)
+    text = _html.unescape(_TAG.sub("", text))
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
 def strip_quoted(text: str) -> str:
-    """Drop the quoted original below a reply ("On ... wrote:" and "> " lines)."""
-    keep = []
-    for line in text.splitlines():
+    """Keep only the new part of an email reply: drop the quoted original ("On ... wrote:", "> " lines,
+    Outlook's "From:/Sent:" block) and the signature."""
+    lines = text.replace("\r\n", "\n").splitlines()
+    keep: list[str] = []
+    for i, line in enumerate(lines):
         s = line.strip()
-        if s.startswith(">") or (s.lower().startswith("on ") and s.lower().endswith("wrote:")) \
-                or s.startswith("-----Original Message-----"):
+        low = s.lower()
+        nxt = lines[i + 1].strip().lower() if i + 1 < len(lines) else ""
+        if (s.startswith(">") or s.startswith("-----Original Message-----") or s == "--"
+                or (low.startswith("on ") and (low.endswith("wrote:") or nxt.endswith("wrote:")))
+                or (low.startswith("from:") and any(l.strip().lower().startswith(("sent:", "date:"))
+                                                    for l in lines[i + 1:i + 3]))
+                or low.startswith("sent from my ")):
             break
         keep.append(line)
     return "\n".join(keep).strip()

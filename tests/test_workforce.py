@@ -349,3 +349,129 @@ def test_routes_through_http_api(clock):
     reader = st.member("org_a", roles=("VIEWER",), perms=["workforce:read"])
     s, _, _ = st.call("POST", f"/v1/outreach/campaigns/{cid}/pause", reader, {})
     assert s == 403
+
+
+def test_voice_call_session_builds_without_a_call(clock):
+    pytest.importorskip("pipecat")
+    from command_center.workforce.voice import CallSession
+    tel = FakeTelephony()
+    wf = make(clock, tel=tel)
+    camp = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="a")["campaign"]
+    wf.outreach.approve(camp.campaign_id, "Director")
+    call_id = wf.outreach.dial_due()["call_ids"][0]
+    brief = wf.outreach.call_brief(call_id)
+
+    class FakeSocket:                                     # never used: nothing is run
+        client_state = None
+        application_state = None
+
+    import asyncio
+
+    async def build():                                    # pipecat objects are created inside an event loop
+        return CallSession(FakeSocket(), call_id, {"stream_id": "st-1", "call_id": "plivo-1"}, brief,
+                           {"GEMINI_API_KEY": "not-a-real-key"})
+    s = asyncio.run(build())
+    names = [type(p).__name__ for p in s.pipeline.processors]
+    assert any("GeminiLive" in n for n in names)
+    assert s.tools.standard_tools[0].name == "end_call"
+    s.add_turn("client", {"content": "  What is the price?  "})
+    s.add_turn("assistant", {"content": [{"type": "text", "text": "It starts at ten thousand."}]})
+    s.add_turn("client", {"content": ""})
+    assert s.transcript == [{"role": "client", "text": "What is the price?"},
+                            {"role": "assistant", "text": "It starts at ten thousand."}]
+    wf.outreach.call_finished(call_id, s.transcript, duration_seconds=40)
+    assert wf.ctx.store.calls.get(call_id).outcome is CallOutcome.INTERESTED
+
+
+def test_silent_call_is_retried(clock):
+    tel = FakeTelephony()
+    wf = make(clock, tel=tel)
+    camp = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="a")["campaign"]
+    wf.outreach.approve(camp.campaign_id, "Director")
+    call_id = wf.outreach.dial_due()["call_ids"][0]
+    call = wf.outreach.call_finished(call_id, [], duration_seconds=5)
+    assert wf.ctx.store.contacts.get(call.contact_id).status is ContactStatus.RETRY
+
+
+@pytest.mark.parametrize("text, done, planned, blockers", [
+    ("Done: met 3 colleges. Tomorrow: send proposals. Blocker: waiting for brochure print.",
+     ["met 3 colleges"], ["send proposals"], ["waiting for brochure print"]),
+    ("1. Fixed login page; deployed staging\n2. Payment page\n3. None",
+     ["Fixed login page", "deployed staging"], ["Payment page"], []),
+    ("Completed:\n- client deck\n- 2 calls\nPlan:\n- follow ups\nIssues: no",
+     ["client deck", "2 calls"], ["follow ups"], []),
+    ("Visited two schools and collected feedback forms today", ["Visited two schools and collected feedback forms today"],
+     [], []),
+])
+def test_report_rules_reader(text, done, planned, blockers):
+    r = parse_report(None, text, "A", "Sales")
+    assert r.is_report and list(r.done) == done and list(r.planned) == planned and list(r.blockers) == blockers
+    assert r.summary
+
+
+GMAIL_REPLY = (b"From: Asha <asha@x.org>\r\nTo: reports@vyuha.org\r\nSubject: Re: Daily report for 03 Dec\r\n"
+               b"Message-ID: <a1@mail.gmail.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+               b"Done: 3 college visits\r\nTomorrow: proposals\r\n\r\nOn Wed, 3 Dec 2026 at 17:30, Vyuha <reports@\r\n"
+               b"vyuha.org> wrote:\r\n> Hi Asha, please reply with today's work report\r\n")
+OUTLOOK_REPLY = (b"From: Ben <BEN@x.org>\r\nSubject: RE: Daily report\r\nMessage-ID: <b2@outlook>\r\n"
+                 b"Content-Type: text/plain\r\n\r\nFixed the payment page; deployed to staging\r\n\r\n"
+                 b"From: Vyuha <reports@vyuha.org>\r\nSent: Wednesday, December 3, 2026 5:30 PM\r\n"
+                 b"Subject: Daily report\r\n\r\nHi Ben, please reply with today's work report\r\n")
+HTML_REPLY = (b"From: cara@x.org\r\nSubject: Re: report\r\nMessage-ID: <c3@x>\r\nContent-Type: text/html\r\n\r\n"
+              b"<div>Done: social media posts &amp; 2 reels</div><div>Next: campus event plan</div>"
+              b"<div class=gmail_quote>On Wed wrote:</div>")
+
+
+class FakeImap:
+    boxes: dict = {}
+
+    def __init__(self, host, port, ssl_context=None):
+        self.msgs = FakeImap.boxes
+        self.seen: set = set()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, user, password):
+        pass
+
+    def select(self, box):
+        pass
+
+    def search(self, charset, criterion):
+        return "OK", [b" ".join(k for k in self.msgs if k not in self.seen)]
+
+    def fetch(self, num, what):
+        return "OK", [(b"1 (RFC822)", self.msgs[num]), b")"]
+
+    def store(self, num, flags, flag):
+        self.seen.add(num)
+
+
+def test_email_replies_are_read_as_reports(clock, monkeypatch):
+    from command_center.workforce import channels as chmod
+    from command_center.workforce.channels import ImapInbox, strip_quoted
+    FakeImap.boxes = {b"1": GMAIL_REPLY, b"2": OUTLOOK_REPLY, b"3": HTML_REPLY,
+                      b"4": b"From: spam@x.com\r\nSubject: offer\r\nMessage-ID: <s@x>\r\n\r\nBuy cheap things now please\r\n"}
+    monkeypatch.setattr(chmod.imaplib, "IMAP4_SSL", FakeImap)
+    wf = make(clock)
+    wf.ctx.channels.inbox = ImapInbox("imap.example.org", 993, "reports@vyuha.org", "pw")
+    for name, email_ in (("Asha", "asha@x.org"), ("Ben", "ben@x.org"), ("Cara", "cara@x.org")):
+        wf.reports.add_employee(name=name, team="Sales", email=email_, actor="a")
+    clock.set(17, 35)
+    wf.reports.send_requests()
+    clock.set(18, 0)
+    assert wf.poll_email() == {"emails": 4}
+    assert wf.poll_email() is None                                   # not again within 5 minutes
+    reps = {wf.ctx.store.employees.get(r.employee_id).name: r for r in wf.ctx.store.reports.list()}
+    assert reps["Asha"].status is ReportStatus.SUBMITTED and list(reps["Asha"].planned) == ["proposals"]
+    assert "wrote" not in (reps["Asha"].raw_text or "")
+    assert list(reps["Ben"].done) == ["Fixed the payment page", "deployed to staging"]
+    assert "please reply" not in (reps["Ben"].raw_text or "")
+    assert list(reps["Cara"].done) == ["social media posts & 2 reels"]
+    spam = [m for m in wf.ctx.store.inbox.list() if m.sender == "spam@x.com"][0]
+    assert spam.handled_as == "ignored"
+    assert strip_quoted("ok\n\nSent from my iPhone") == "ok"

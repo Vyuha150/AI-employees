@@ -6,6 +6,7 @@ Each module run creates and drops its own database. Skipped when no server is co
 
 import os
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -227,3 +228,57 @@ def test_supabase_rls_isolates_tenants(db):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute("INSERT INTO permissions (organization_id, role_id, permission) VALUES (%s, %s, 'x')",
                         (org_a, str(uuid.uuid4())))
+
+
+def test_workforce_agents_persist_in_postgres(db):
+    """Client caller and daily reports on the real tables: survives a restart (new store objects)."""
+    from datetime import datetime, timezone
+
+    from command_center.workforce.base import Context
+    from command_center.workforce.models import CampaignStatus, Channel, ContactStatus, ReportStatus
+    from command_center.workforce.service import WorkforceService
+    from command_center.workforce.store import WorkforceStore
+
+    from .test_workforce import CLIENTS, Clock, make, settings
+
+    _, _, org = tenant(db, "org_wf")
+    clock = Clock(datetime(2026, 12, 3, 12, 30, tzinfo=timezone.utc))     # Thursday 18:00 IST
+    ch = make(clock).ctx.channels
+
+    def service():
+        return WorkforceService(Context("org_wf", WorkforceStore.postgres(db, org, "org_wf"), settings(), ch,
+                                        clock=clock))
+    wf = service()
+    camp = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="a")["campaign"]
+    wf.outreach.approve(camp.campaign_id, "Director")
+    first = sorted(wf.ctx.store.contacts.list(), key=lambda c: c.row_number)[0]
+    wf.outreach.simulate_call(first.contact_id, "Client: can you show me a demo?", "a")
+    emp = wf.reports.add_employee(name="Asha", team="Sales", email="asha@x.org", actor="a")
+    wf.reports.send_requests(force=True)
+    wf.receive(Channel.EMAIL, "asha@x.org",
+               "Done: 3 college visits. Tomorrow: proposals.")
+
+    again = service()                                     # fresh objects, same database
+    assert again.ctx.store.campaigns.get(camp.campaign_id).status is CampaignStatus.RUNNING
+    c = again.ctx.store.contacts.get(first.contact_id)
+    assert c.status is ContactStatus.DONE and c.handoff_status.value == "OPEN"
+    assert len(again.ctx.store.calls.list(lambda x: x.contact_id == first.contact_id)) == 1
+    rep = again.ctx.store.reports.list(lambda r: r.employee_id == emp.employee_id)[0]
+    assert rep.status is ReportStatus.SUBMITTED and rep.done
+    assert again.ctx.store.outbox.list() and again.ctx.store.inbox.list()
+    # a duplicate phone in the same campaign is refused by the database constraint as well
+    with pytest.raises(Exception):
+        again.ctx.store.contacts.add(replace(c, contact_id=str(uuid.uuid4()), version=0))
+
+
+def test_service_account_membership_in_postgres(db):
+    from command_center.bootstrap import SERVICE_ROLES, ensure_service_member
+    from command_center.pg.membership import PgMembershipDirectory
+
+    tenant(db, "org_svc")
+    uid = str(uuid.uuid4())
+    ensure_service_member({"CC_SERVICE_USER_ID": uid}, "org_svc", None, db)
+    ensure_service_member({"CC_SERVICE_USER_ID": uid}, "org_svc", None, db)      # idempotent
+    ms = [m for m in PgMembershipDirectory(db).memberships(uid) if m.organization_id == "org_svc"]
+    assert len(ms) == 1 and set(SERVICE_ROLES) <= set(ms[0].roles)
+    assert "workforce:approve" in ms[0].permissions
