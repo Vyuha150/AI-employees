@@ -49,6 +49,7 @@
 | `CC_AUTH_JWT_SECRET` | with the bridge | Shared HS256 secret (32+ characters); the same value is set on the Command Center server |
 | `CC_SERVICE_USER_ID` | with the bridge | UUID of the service account the Command Center calls as; it is created with FOUNDER and MANAGER roles. The person acting is sent in `X-Acting-User` and written to the audit log |
 | `GEMINI_API_KEY` | production | Model provider key (server only). Used by the agents and by the live voice bot |
+| `CC_DISABLED_AGENTS` | optional | Comma-separated agent ids to switch off, for example `cfo,procurement,data_analyst,customer_success,people_performance,lead_generation,marketing_director`. Unknown ids stop start-up with an error |
 | `ANTHROPIC_API_KEY` | optional | Only if a model profile is switched back to Claude |
 | `CC_API_HOST`, `CC_API_PORT`, `CC_LOG_LEVEL` | optional | Bind address (`0.0.0.0:8080`) and log level |
 

@@ -60,6 +60,7 @@ SUPPORTED_ENV_OVERRIDES = {
     "CC_CORS_ORIGINS": "comma-separated allowed browser origins (e.g. the Lovable app URL)",
     "CC_LOG_LEVEL": "log level for API/worker/scheduler (INFO, DEBUG, ...)",
     "CC_SCHEDULER_USER_ID": "user id of the scheduler service account (its roles come from organization membership)",
+    "CC_DISABLED_AGENTS": "comma-separated agent ids to switch off (they keep their profile but never run)",
 }
 
 # Placeholder paths under these prefixes are security-critical or financial.
@@ -314,8 +315,13 @@ def _collect(config_dir: "str | Path | Resource | None", environment: "str | Env
     else:
         try:
             raw_profiles = load_raw_profiles(agents_node)
+            switched_off = {x.strip() for x in str(env.get("CC_DISABLED_AGENTS") or "").split(",") if x.strip()}
+            for aid in sorted(switched_off - set(raw_profiles)):
+                report.errors.append(f"CC_DISABLED_AGENTS: unknown agent {aid!r}")
             for aid, raw in raw_profiles.items():
                 _scan_secrets(raw, f"agents.{aid}", report.errors)
+                if aid in switched_off and isinstance(raw, dict):
+                    raw_profiles[aid] = {**raw, "enabled": False}
             registry = AgentRegistry.from_mappings(raw_profiles, tools)
             for aid, errs in sorted(registry.validation_report().items()):
                 for e in errs:

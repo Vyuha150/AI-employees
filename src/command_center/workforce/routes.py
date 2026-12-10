@@ -83,7 +83,7 @@ def _leads(c: Ctx, limit: int, offset: int) -> list:
 
 def _campaigns(c: Ctx, limit: int, offset: int) -> list:
     wf = _wf(c)
-    items = sorted(wf.ctx.store.campaigns.list(), key=lambda x: x.created_at, reverse=True)
+    items = sorted(wf.ctx.store.campaigns.list(lambda x: x.kind != "INTAKE"), key=lambda x: x.created_at, reverse=True)
     return [to_plain(wf.campaign_view(x.campaign_id)) for x in items[offset:offset + limit]]
 
 
@@ -193,6 +193,11 @@ def _lead_update(c: Ctx) -> Any:
 # route table
 # ---------------------------------------------------------------------------------------
 def build_workforce_routes() -> list[Route]:
+    from .studio_routes import build_studio_routes
+    return _core_routes() + build_studio_routes()
+
+
+def _core_routes() -> list[Route]:
     R = Route
     W = "workforce"
     upload = {"file_name": STR, "file_base64": STR}

@@ -65,6 +65,41 @@ def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapp
         return None
 
 
+ask_json = _ask_json
+
+
+def parse_json_text(text: str) -> dict | None:
+    """The JSON object in a free-text answer (models sometimes wrap it in prose or code fences)."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def research_json(handle: ModelHandle | None, system: str, prompt: str,
+                  schema: Mapping[str, Any]) -> tuple[dict | None, list[dict], str]:
+    """Ask for JSON, with Google Search when the provider supports it. Returns (data, sources, by)."""
+    if handle is None:
+        return None, [], "none"
+    research = getattr(handle.provider, "research", None)
+    if research is not None:
+        try:
+            text, sources = research(handle.model, system, prompt + "\n\nAnswer with one JSON object matching this "
+                                     f"schema, and nothing else:\n{json.dumps(schema)}", max_tokens=handle.max_tokens)
+            data = parse_json_text(text)
+            if data is not None:
+                return data, sources, "gemini + web search"
+            log.warning("research answer was not JSON; retrying without web search")
+        except ModelProviderError as exc:
+            log.warning("web research failed; retrying without web search", extra={"error": str(exc)})
+    data = _ask_json(handle, system, prompt, schema)
+    return data, [], "gemini" if data is not None else "none"
+
+
 # ---------------------------------------------------------------------------------------
 # calls
 # ---------------------------------------------------------------------------------------

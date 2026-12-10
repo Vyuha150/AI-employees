@@ -138,6 +138,13 @@ class EventType(StrEnum):
     REPORT_REQUESTED = "report.requested"
     REPORT_SUBMITTED = "report.submitted"
     REPORT_ESCALATED = "report.escalated"
+    PRODUCT_STUDY_CREATED = "product_study.created"
+    PRODUCT_STUDY_COMPLETED = "product_study.completed"
+    INTAKE_CREATED = "intake.created"
+    INTAKE_ANALYSED = "intake.analysed"
+    INTERN_TASK_ASSIGNED = "intern_task.assigned"
+    INTERN_TASK_UPDATED = "intern_task.updated"
+    INTERN_REVIEWED = "intern.reviewed"
 
 
 def _json_default(value: Any) -> Any:

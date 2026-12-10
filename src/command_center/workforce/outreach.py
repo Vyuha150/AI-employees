@@ -16,6 +16,7 @@ Guards:
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -40,12 +41,20 @@ from .models import (
 )
 from .sheets import read_contacts
 
+log = logging.getLogger("command_center.workforce.outreach")
+
 FINAL = (ContactStatus.DONE, ContactStatus.INVALID, ContactStatus.DO_NOT_CALL)
 RETRYABLE = (CallOutcome.NO_ANSWER, CallOutcome.BUSY, CallOutcome.UNCLEAR, CallOutcome.FAILED)
 LIVE_CALL = (CallStatus.PLACED, CallStatus.IN_PROGRESS)
 
 
+INTAKE = "INTAKE"
+INTAKE_CALL_SECONDS = 420          # requirement calls need longer than a sales call
+
+
 class OutreachService:
+    intake_handler: Any = None        # set by WorkforceService: (intake_id, transcript_text) -> None
+
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self.s = ctx.store
@@ -170,7 +179,8 @@ class OutreachService:
         self.s.calls.add(call)
         base, token = ch.public_base_url, sign(ch.webhook_secret, call.call_id)
         result = ch.telephony.place_call(
-            to=contact.phone, call_id=call.call_id, time_limit=o.max_call_seconds + 30,
+            to=contact.phone, call_id=call.call_id,
+            time_limit=(max(o.max_call_seconds, INTAKE_CALL_SECONDS) if self._is_intake(contact) else o.max_call_seconds) + 30,
             answer_url=f"{base}/voice/plivo/answer?call_id={call.call_id}&sig={token}",
             hangup_url=f"{base}/voice/plivo/hangup?call_id={call.call_id}&sig={token}")
         if not result.ok:
@@ -199,6 +209,8 @@ class OutreachService:
         turns = tuple({"role": str(t.get("role")), "text": str(t.get("text", ""))[:2000]}
                       for t in transcript if str(t.get("text", "")).strip())[:200]
         contact = self.s.contacts.get(call.contact_id)
+        if self._is_intake(contact):
+            return self._intake_finished(call, contact, turns, duration_seconds)
         verdict = classify_call(self.ctx.model, turns, self._pitch(contact))
         now = self.ctx.now()
         call = self.ctx.mutate(self.s.calls, call_id, lambda c: replace(
@@ -282,6 +294,8 @@ class OutreachService:
                         previous_state=before.status, new_state=contact.status)
         if v.outcome is CallOutcome.INTERESTED and contact.handoff_status is HandoffStatus.NONE:
             contact = self.hand_off(contact_id)
+        if self._is_intake(contact):
+            return contact                       # intake calls: no follow-up messages, campaign stays open
         if self._wants_followup(contact, v.outcome):
             contact = self._follow_up(contact, v.outcome)
         self._maybe_complete(contact.campaign_id)
@@ -376,6 +390,8 @@ class OutreachService:
         c = self.s.contacts.get(call.contact_id)
         st = self.ctx.settings
         o = st.outreach
+        if self._is_intake(c):
+            return self._intake_brief(call, c)
         pitch = self._pitch(c) or f"the programmes and services of {st.organization_name}"
         system = f"""You are {o.assistant_name}, an AI voice assistant calling on behalf of {st.organization_name}.
 You are on a phone call with {c.name}{f' from {c.company}' if c.company else ''}.
@@ -435,6 +451,90 @@ How to run the call:
                 "no_answer": count(CallOutcome.NO_ANSWER, CallOutcome.BUSY),
                 "do_not_call": count(CallOutcome.DO_NOT_CALL, CallOutcome.WRONG_NUMBER),
                 "talk_seconds": sum(c.duration_seconds or 0 for c in calls if c.transcript)}
+
+    # ------------------------------------------------------------------ requirement calls (legal intake)
+    def _is_intake(self, contact: Contact) -> bool:
+        return bool(contact.extra.get("intake_id"))
+
+    def _intake_campaign(self) -> Campaign:
+        found = sorted(self.s.campaigns.list(lambda c: c.kind == INTAKE and c.status is not CampaignStatus.CANCELLED),
+                       key=lambda c: c.created_at)
+        if found:
+            camp = found[0]
+            if camp.status is not CampaignStatus.RUNNING:
+                camp = self.ctx.mutate(self.s.campaigns, camp.campaign_id, lambda c: replace(
+                    c, status=CampaignStatus.RUNNING, updated_at=self.ctx.now()))
+            return camp
+        now = self.ctx.now()
+        camp = Campaign(new_id("camp"), self.ctx.organization_id, "New client requirement calls", "", "(legal intake)",
+                        CampaignStatus.RUNNING, "system", now, now, approved_by="system (each call is requested by a "
+                        "founder)", approved_at=now, kind=INTAKE)
+        self.s.campaigns.add(camp)
+        return camp
+
+    def add_intake_contact(self, intake: Any) -> Contact:
+        """Queue one requirement call. It is dialled in the next round inside calling hours."""
+        camp = self._intake_campaign()
+        now = self.ctx.now()
+        existing = self.s.contacts.list(lambda c: c.campaign_id == camp.campaign_id and c.phone == intake.phone)
+        extra = {"intake_id": intake.intake_id}
+        if existing:
+            return self.ctx.mutate(self.s.contacts, existing[0].contact_id, lambda c: replace(
+                c, name=intake.client_name, company=intake.company, email=intake.email, extra=extra,
+                status=ContactStatus.PENDING, attempts=0, next_attempt_at=None, last_outcome=None, summary=None,
+                updated_at=now))
+        row = len(self.s.contacts.list(lambda c: c.campaign_id == camp.campaign_id)) + 1
+        contact = Contact(new_id("contact"), self.ctx.organization_id, camp.campaign_id, row, intake.client_name,
+                          intake.phone, now, now, company=intake.company, email=intake.email, extra=extra)
+        self.s.contacts.add(contact)
+        self.ctx.mutate(self.s.campaigns, camp.campaign_id, lambda c: replace(c, total_contacts=c.total_contacts + 1))
+        return contact
+
+    def _intake_brief(self, call: CallAttempt, c: Contact) -> dict[str, Any]:
+        st = self.ctx.settings
+        o = st.outreach
+        seconds = max(o.max_call_seconds, INTAKE_CALL_SECONDS)
+        system = f"""You are {o.assistant_name}, an AI voice assistant calling on behalf of {st.organization_name}.
+You are calling {c.name}{f' from {c.company}' if c.company else ''}, a new client who wants to work with us.
+Your job is to understand exactly what they need, so our team can review it and prepare a proposal.
+
+How to run the call:
+- Speak English. Keep each reply short and let the client talk.
+- Greet them by name, say you are an AI assistant from {st.organization_name}, and ask if it is a good time.
+- Ask, one at a time: what they need from us; the scope and deliverables; who it is for; timeline and deadlines;
+  budget and payment expectations; any data, content or people (for example students or minors) involved;
+  any special conditions, approvals or contracts they expect.
+- Ask short follow-up questions when an answer is vague. Repeat back the key points at the end.
+- Never quote prices, commit to dates or give legal opinions. Say our team will send a proposal.
+- Keep the call under {seconds // 60} minutes. Thank them, say goodbye and then call the end_call function."""
+        return {"call_id": call.call_id, "contact_name": c.name, "system_instruction": system,
+                "greeting": f"Greet {c.name} and introduce yourself now.", "max_call_seconds": seconds}
+
+    def _intake_finished(self, call: CallAttempt, contact: Contact, turns: tuple,
+                         duration_seconds: int | None) -> CallAttempt:
+        client_said = " ".join(t["text"] for t in turns if t["role"] != "assistant").strip()
+        outcome = CallOutcome.INTERESTED if len(client_said) >= 15 else CallOutcome.UNCLEAR
+        summary = "Requirements recorded for the legal and risk review." if outcome is CallOutcome.INTERESTED else \
+            "The client did not describe their requirements."
+        now = self.ctx.now()
+        call = self.ctx.mutate(self.s.calls, call.call_id, lambda c: replace(
+            c, status=CallStatus.COMPLETED, transcript=turns, ended_at=c.ended_at or now,
+            duration_seconds=duration_seconds if duration_seconds is not None else c.duration_seconds,
+            outcome=outcome, summary=summary, classified_by="intake"))
+        if outcome is CallOutcome.UNCLEAR:
+            self._apply(contact.contact_id, call, CallVerdict(outcome, None, summary, None, "intake"))
+            return call
+        self.ctx.mutate(self.s.contacts, contact.contact_id, lambda c: replace(
+            c, status=ContactStatus.DONE, last_outcome=outcome, summary=summary, next_attempt_at=None, updated_at=now))
+        self.ctx.record(EventType.CALL_COMPLETED, object_type="call", object_id=call.call_id, agent=AGENT_CLIENT,
+                        payload={"contact_id": contact.contact_id, "outcome": "INTAKE_RECORDED"})
+        if self.intake_handler is not None:
+            text = "\n".join(f"{'AI' if t['role'] == 'assistant' else 'Client'}: {t['text']}" for t in turns)
+            try:
+                self.intake_handler(contact.extra["intake_id"], text)
+            except Exception:
+                log.exception("intake review failed after the call", extra={"call_id": call.call_id})
+        return call
 
 
 def parse_transcript(text: str) -> list[dict[str, str]]:

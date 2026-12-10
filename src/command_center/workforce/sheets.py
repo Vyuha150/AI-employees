@@ -11,6 +11,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Mapping
 
 MAX_ROWS = 5000
@@ -29,7 +30,10 @@ EMPLOYEE_HEADERS = {
     "team": ("team", "department", "dept", "group", "vertical", "board", "club"),
     "phone": CONTACT_HEADERS["phone"],
     "email": CONTACT_HEADERS["email"],
-    "is_team_lead": ("team lead", "lead", "is lead", "role", "designation", "position"),
+    "is_team_lead": ("team lead", "is team lead", "lead", "is lead"),
+    "role": ("role", "designation", "position", "role designation", "job role"),
+    "start_date": ("start date", "joining date", "date of joining", "internship start date", "from"),
+    "end_date": ("end date", "internship end date", "till", "to", "completion date"),
 }
 
 
@@ -173,6 +177,9 @@ def read_employees(filename: str, data: bytes, known_teams: tuple[str, ...] = ()
         if not name:
             res.skipped.append({"row": n, "reason": "missing name"})
             continue
+        if "(example" in name.lower():
+            res.skipped.append({"row": n, "reason": "example row"})
+            continue
         phone, email = normalize_phone(get("phone")), normalize_email(get("email"))
         if not phone and not email:
             res.skipped.append({"row": n, "reason": "needs a valid phone number or email"})
@@ -181,8 +188,27 @@ def read_employees(filename: str, data: bytes, known_teams: tuple[str, ...] = ()
         res.rows.append({"name": name, "team": match_team(str(get("team") or ""), known_teams),
                          "phone": phone, "email": email,
                          "is_team_lead": lead_raw in ("yes", "y", "true", "1", "lead", "team lead", "head")
-                         or "lead" in lead_raw or "head" in lead_raw})
+                         or "lead" in lead_raw or "head" in lead_raw,
+                         "role": _str_or_none(get("role")), "start_date": parse_date(get("start_date")),
+                         "end_date": parse_date(get("end_date"))})
     return res
+
+
+def parse_date(v: Any) -> date | None:
+    """Excel dates, ISO dates and the Indian day-first forms (05-12-2026, 5/12/2026, 5 Dec 2026)."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    text = str(v).strip()
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def match_team(raw: str, known: tuple[str, ...]) -> str:

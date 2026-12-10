@@ -17,6 +17,8 @@ from typing import Any
 from .http_api import ApiError, HttpApi, HttpRequest, envelope, json_bytes, map_exception
 
 MAX_BODY = 1_000_000
+# uploads of recorded client calls (base64 audio) for the legal review
+LARGE_BODY_PATHS = {"/v1/legal/intakes": 15_000_000}
 SECURITY_HEADERS = [(b"x-content-type-options", b"nosniff"), (b"cache-control", b"no-store"),
                     (b"referrer-policy", b"no-referrer"), (b"x-frame-options", b"DENY")]
 
@@ -55,10 +57,11 @@ class AsgiApp:
             await self._send(send, 204 if cors else 403, None, cors)
             return
         body = b""
+        limit = LARGE_BODY_PATHS.get(scope.get("path", ""), MAX_BODY)
         while True:
             msg = await receive()
             body += msg.get("body", b"")
-            if len(body) > MAX_BODY:
+            if len(body) > limit:
                 await self._send(send, 413, envelope(None, {}, ApiError(413, "PAYLOAD_TOO_LARGE", "body too large")),
                                  cors)
                 return

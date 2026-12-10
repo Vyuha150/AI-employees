@@ -1,4 +1,4 @@
-"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migration 0004).
+"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migrations 0004 and 0005).
 
 Both use the shared repository contract (add / get / find / update with optimistic versioning /
 list). The PostgreSQL tables follow the same layout as the core tables: organization-scoped rows,
@@ -10,7 +10,20 @@ from __future__ import annotations
 from typing import Any
 
 from ..storage import InMemoryRepository
-from .models import CallAttempt, Campaign, Contact, DailyReport, Employee, InboundMessage, OutboundMessage
+from .models import (
+    CallAttempt,
+    Campaign,
+    ClientIntake,
+    Contact,
+    DailyReport,
+    Employee,
+    InboundMessage,
+    InternReview,
+    InternTask,
+    OrgProfile,
+    OutboundMessage,
+    ProductStudy,
+)
 
 REPOS = {
     # name: (table, record class, id field, indexed columns)
@@ -29,6 +42,16 @@ REPOS = {
                lambda r: {"channel": r.channel.value, "purpose": r.purpose.value, "created_at": r.created_at}),
     "inbox": ("wf_inbound_messages", InboundMessage, "message_id",
               lambda r: {"channel": r.channel.value, "sender": r.sender, "created_at": r.received_at}),
+    "tasks": ("wf_intern_tasks", InternTask, "task_id",
+              lambda r: {"employee_id": r.employee_id, "status": r.status.value, "due_date": r.due_date,
+                         "created_at": r.created_at}),
+    "reviews": ("wf_intern_reviews", InternReview, "review_id",
+                lambda r: {"employee_id": r.employee_id, "created_at": r.created_at}),
+    "products": ("wf_product_studies", ProductStudy, "study_id",
+                 lambda r: {"status": r.status.value, "created_at": r.created_at}),
+    "intakes": ("wf_client_intakes", ClientIntake, "intake_id",
+                lambda r: {"status": r.status.value, "created_at": r.created_at}),
+    "org_profile": ("wf_org_profile", OrgProfile, "profile_id", lambda r: {"created_at": r.updated_at}),
 }
 
 

@@ -1606,6 +1606,600 @@ Request body:
 }
 ```
 
+#### `GET /v1/interns/overview`
+
+Every intern you may see with progress score, tasks, reports and follow-through (days, team)
+
+- Authentication: Bearer token
+- Query: `days`, `team`
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/interns/{employee_id}`
+
+One intern: metrics, tasks, reports and AI reviews
+
+- Authentication: Bearer token
+- Query: `days`
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/interns/{employee_id}/review`
+
+Run the AI progress review for an intern now
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "days": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/interns/{employee_id}/tasks`
+
+Assign a task with a due date
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "due_date": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "due_date",
+    "title"
+  ],
+  "type": "object"
+}
+```
+
+#### `PATCH /v1/interns/tasks/{task_id}`
+
+Edit a task (title, due date, status, note)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "due_date": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/my-work`
+
+The signed-in intern: tasks, recent reports and today's report
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/my-work/report`
+
+Submit today's report from the dashboard
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "blockers": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "done": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "planned": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "done"
+  ],
+  "type": "object"
+}
+```
+
+#### `PATCH /v1/my-work/tasks/{task_id}`
+
+Update the status or note of one of my tasks
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/products/studies`
+
+Product research studies
+
+- Authentication: Bearer token
+- Query: `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/products/studies`
+
+Research a product: viability score, improvements, feedback, add-ons and KPIs (runs in the background)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "competitors": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "pricing": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "product_name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "stage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target_users": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "description",
+    "product_name"
+  ],
+  "type": "object"
+}
+```
+
+#### `GET /v1/products/studies/{study_id}`
+
+One study
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/products/studies/{study_id}/rerun`
+
+Run the study again
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/products/studies/{study_id}/document`
+
+Printable report on the letterhead (HTML)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/legal/intakes`
+
+New-client requirement reviews
+
+- Authentication: Bearer token
+- Query: `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/legal/intakes`
+
+Review a new client's requirements from text or an uploaded recording/transcript (runs in the background)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "client_name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "company": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "file_base64": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "file_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "requirements_text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "client_name",
+    "source"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/legal/intakes/call`
+
+Have the AI call a new client to collect their requirements (workforce:approve)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "client_name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "company": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "requirements_text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "client_name",
+    "phone"
+  ],
+  "type": "object"
+}
+```
+
+#### `GET /v1/legal/intakes/{intake_id}`
+
+One review with its call transcript
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/legal/intakes/{intake_id}/rerun`
+
+Run the review again
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/legal/intakes/{intake_id}/simulate-call`
+
+Test without a phone line: process a typed conversation as the requirement call
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "transcript": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "transcript"
+  ],
+  "type": "object"
+}
+```
+
+#### `GET /v1/legal/intakes/{intake_id}/document`
+
+Printable review on the letterhead (HTML)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/workforce/letterhead`
+
+Company details printed on documents
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `PUT /v1/workforce/letterhead`
+
+Update the letterhead (name, address, logo as a data URI, signatory)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "address": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "brand_color": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gst": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "legal_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "logo_data_uri": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "registration": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signatory_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "signatory_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tagline": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "website": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
 ### health
 
 #### `GET /health/live`

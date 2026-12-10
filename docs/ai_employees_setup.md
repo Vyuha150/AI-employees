@@ -30,6 +30,10 @@ Templates are in `docs/samples/`:
 
 - `client_list_template.xlsx`: Name and Phone are required. Company, Email and any other columns are optional.
 - `employee_list_template.xlsx`: Name, Team, and a WhatsApp number or an email. Set Team Lead to Yes for leads.
+- `intern_details_form.xlsx`: the sheet interns fill in (name, email used for login, WhatsApp, team, role,
+  team lead, reporting to, college, course, start and end dates). The founder imports the filled sheet from
+  **Intern Progress → Import filled sheet** in the Command Center: interns are added to the report roster and
+  each one with an email gets a login (team leads get Department head access to their team).
 
 Existing sheets usually work as they are. Headers like "Mobile No.", "Contact number" or "College" are
 recognised, and title rows above the header are skipped. Any row that can't be used is listed with the
@@ -97,3 +101,18 @@ Every action is recorded with the person's name.
 | 19:30, 21:00 | Reminders to anyone who hasn't reported |
 | 19:30 | Call summary to the director |
 | 09:00 next working day | Missing reports go to team leads, then the director. A missing-report alert is raised |
+
+## 7. Intern progress, product research and client risk review
+
+| Page (Command Center) | Who | What it does |
+|---|---|---|
+| My Work | each intern | Their tasks with due dates (status and a note can be updated) and the daily report form (done, next, blockers). Reports sent here count the same as WhatsApp or email replies |
+| Intern Progress | founder, executives, team leads (own team) | A score out of 100 per intern from tasks done on time (40%), reports on time (35%) and plans followed through in the next reports (25%), with overdue tasks, slipped plans and blockers. Assign tasks and run an AI review (Gemini, or a rules-based summary without a key). Interns never see these evaluations |
+| Product Lab | managers | Researches one of our products with Gemini and web search: viability score (six criteria), where to improve, feedback, add-ons, KPIs and success criteria. Printable report |
+| Client Risk Review | managers; AI call founder only | A new client's requirements arrive as typed text, an uploaded recording or transcript (audio is transcribed by Gemini), or an AI requirement call. The agent lists legal issues under Indian law, scores risk factors, suggests improvements and prints a review on the letterhead. It is a first review, not legal advice |
+
+Set the letterhead (logo, name, address, GSTIN, signatory) once from **Client Risk Review → Letterhead**.
+
+Agent lineup: Sales, Lead Generation and Marketing work as one agent. CFO, Procurement, Data Analyst,
+Customer Success and People are switched off; each can be switched back on from its page in AI Workforce
+(Command Center) or by editing `CC_DISABLED_AGENTS` (this service).

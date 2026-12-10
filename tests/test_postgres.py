@@ -52,7 +52,8 @@ def dsn():
 @pytest.fixture(scope="module")
 def db(dsn):
     d = Database(dsn)
-    assert apply_migrations(d) == ["0001_core.sql", "0002_operations.sql", "0003_api.sql", "0004_workforce.sql"]
+    assert apply_migrations(d) == ["0001_core.sql", "0002_operations.sql", "0003_api.sql", "0004_workforce.sql",
+                                  "0005_workforce_studio.sql"]
     assert apply_migrations(d) == []                    # idempotent
     yield d
     d.close()
@@ -269,6 +270,51 @@ def test_workforce_agents_persist_in_postgres(db):
     # a duplicate phone in the same campaign is refused by the database constraint as well
     with pytest.raises(Exception):
         again.ctx.store.contacts.add(replace(c, contact_id=str(uuid.uuid4()), version=0))
+
+
+def test_intern_product_and_legal_records_persist_in_postgres(db):
+    """Tasks, reviews, product studies, legal intakes and the letterhead on the real tables."""
+    from datetime import datetime, timezone
+
+    from command_center.workforce.ai import ModelHandle
+    from command_center.workforce.base import Context
+    from command_center.workforce.documents import get_profile, update_profile
+    from command_center.workforce.models import IntakeStatus, StudyStatus, TaskStatus
+    from command_center.workforce.service import WorkforceService
+    from command_center.workforce.store import WorkforceStore
+
+    from .test_workforce import Clock, make, settings
+    from .test_workforce_studio import FakeGemini
+
+    _, _, org = tenant(db, "org_studio")
+    clock = Clock(datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc))
+    ch = make(clock).ctx.channels
+
+    def service():
+        return WorkforceService(Context("org_studio", WorkforceStore.postgres(db, org, "org_studio"), settings(), ch,
+                                        deep_model=ModelHandle(FakeGemini(), "m"), clock=clock))
+    wf = service()
+    asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.org", role="Dev intern")
+    task = wf.interns.assign(employee_id=asha.employee_id, title="Login", due_date=wf.ctx.today(), actor="lead")
+    wf.interns.update_task(task.task_id, {"status": "DONE"}, "asha", own_employee_id=asha.employee_id)
+    review = wf.interns.review(asha.employee_id, "boss")
+    study = wf.products.create(product_name="Campus Connect", description="Mentorship for colleges and students.",
+                               actor="boss")
+    intake = wf.legal.create(client_name="GVS", source="TEXT", actor="boss",
+                             requirements_text="Student app with attendance and parent phone numbers.")
+    call_intake = wf.legal.create(client_name="Rao", source="AI_CALL", actor="boss", phone="9848011111")
+    update_profile(wf.ctx, {"legal_name": "Vyuha", "address": "Vijayawada"}, "boss")
+    update_profile(wf.ctx, {"phone": "0866 000000"}, "boss")
+
+    again = service()
+    assert again.ctx.store.employees.get(asha.employee_id).role == "Dev intern"
+    assert again.ctx.store.tasks.get(task.task_id).status is TaskStatus.DONE
+    assert again.interns.latest_review(asha.employee_id).review_id == review.review_id
+    assert again.ctx.store.products.get(study.study_id).status is StudyStatus.DONE
+    assert again.ctx.store.intakes.get(intake.intake_id).risk_level == "HIGH"
+    assert again.ctx.store.intakes.get(call_intake.intake_id).status is IntakeStatus.AWAITING_CALL
+    p = get_profile(again.ctx)
+    assert (p.legal_name, p.address, p.phone) == ("Vyuha", "Vijayawada", "0866 000000")
 
 
 def test_service_account_membership_in_postgres(db):

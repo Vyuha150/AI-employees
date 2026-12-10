@@ -11,9 +11,13 @@ from enum import Enum
 from typing import Any, Mapping
 
 from ..audit import EventType
-from .base import AGENT_CLIENT, AGENT_REPORTS, Context
+from .base import AGENT_CLIENT, AGENT_INTERNS, AGENT_LEGAL, AGENT_PRODUCT, AGENT_REPORTS, Context
 from .models import CallStatus, CampaignStatus, Channel, ContactStatus, HandoffStatus, MessagePurpose, ReportStatus
+from .interns import InternService
+from .legal import LegalService
+from .models import IntakeStatus, StudyStatus
 from .outreach import OutreachService
+from .products import ProductService
 from .reports import ReportsService, inbound_record
 
 log = logging.getLogger("command_center.workforce")
@@ -25,7 +29,18 @@ AGENTS = (
     {"agent_id": AGENT_REPORTS, "name": "AI Report Collector",
      "mission": "Collect daily progress reports from every team on WhatsApp and email, remind anyone who has not "
                 "submitted, and escalate missing reports to team leads and the director."},
+    {"agent_id": AGENT_INTERNS, "name": "AI Intern Progress Reviewer",
+     "mission": "Track intern tasks and deadlines against their daily reports and give the director a scored, "
+                "evidence-based view of each intern's progress."},
+    {"agent_id": AGENT_PRODUCT, "name": "AI Product & Business Analyst",
+     "mission": "Research our products in the market, score their viability and list improvements, add-ons, KPIs "
+                "and success criteria."},
+    {"agent_id": AGENT_LEGAL, "name": "AI Legal, Compliance & Risk Officer",
+     "mission": "Review each new client's requirements for legal issues and risks, score them and produce a "
+                "printable review on the company letterhead."},
 )
+
+STALE_JOB = timedelta(minutes=15)
 
 
 class WorkforceService:
@@ -33,8 +48,38 @@ class WorkforceService:
         self.ctx = ctx
         self.outreach = OutreachService(ctx)
         self.reports = ReportsService(ctx)
+        self.interns = InternService(ctx)
+        self.products = ProductService(ctx)
+        self.legal = LegalService(ctx, self.outreach)
+        self.outreach.intake_handler = self.legal.call_completed
         self._last_email_poll: datetime | None = None
         self._tick_lock = threading.Lock()
+
+    # ------------------------------------------------------------------ slow AI jobs
+    def in_background(self, name: str, fn: Any, *args: Any) -> None:
+        """Run a slow AI job (research, legal review) off the request thread. A job interrupted by a
+        restart is closed as FAILED by the tick (see `close_stale_jobs`)."""
+        def run() -> None:
+            try:
+                fn(*args)
+            except Exception:
+                log.exception("background job failed", extra={"job": name})
+        threading.Thread(target=run, name=f"wf-{name}", daemon=True).start()
+
+    def close_stale_jobs(self) -> int:
+        cutoff = self.ctx.now() - STALE_JOB
+        n = 0
+        for st in self.ctx.store.products.list(lambda x: x.status is StudyStatus.QUEUED and x.updated_at < cutoff):
+            self.ctx.mutate(self.ctx.store.products, st.study_id, lambda x: None if x.status is not StudyStatus.QUEUED
+                            else replace(x, status=StudyStatus.FAILED, error="Interrupted. Run it again.",
+                                         updated_at=self.ctx.now()))
+            n += 1
+        for it in self.ctx.store.intakes.list(lambda x: x.status is IntakeStatus.REVIEWING and x.updated_at < cutoff):
+            self.ctx.mutate(self.ctx.store.intakes, it.intake_id, lambda x: None if x.status is not IntakeStatus.REVIEWING
+                            else replace(x, status=IntakeStatus.FAILED, error="Interrupted. Run the review again.",
+                                         updated_at=self.ctx.now()))
+            n += 1
+        return n
 
     # ------------------------------------------------------------------ incoming messages
     def receive(self, channel: Channel, sender: str, text: str, *, subject: str | None = None,
@@ -75,7 +120,7 @@ class WorkforceService:
             return {"skipped": "tick already running"}
         try:
             out: dict[str, Any] = {}
-            steps = (("stale_calls", self.outreach.sweep_stale), ("dial", self.outreach.dial_due),
+            steps = (("stale_calls", self.outreach.sweep_stale), ("stale_jobs", self.close_stale_jobs), ("dial", self.outreach.dial_due),
                      ("call_summary", self.outreach.daily_summary), ("report_requests", self.reports.send_requests),
                      ("report_reminders", self.reports.send_reminders), ("report_escalation", self.reports.escalate),
                      ("email_inbox", self.poll_email))

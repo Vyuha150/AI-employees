@@ -117,7 +117,7 @@ _TOOLS: tuple[ToolSpec, ...] = (
              _roles(Role.SALES_DIRECTOR, Role.LEAD_GENERATION, Role.CUSTOMER_SUCCESS),
              SideEffect.EXTERNAL_COMMUNICATION),
     ToolSpec("publish_marketing_content", "Publish marketing content to an external channel.",
-             ToolCategory.EXTERNAL, RiskClass.AMBER, False, True, _roles(Role.MARKETING_DIRECTOR),
+             ToolCategory.EXTERNAL, RiskClass.AMBER, False, True, _roles(Role.MARKETING_DIRECTOR, Role.SALES_DIRECTOR),
              SideEffect.EXTERNAL_COMMUNICATION),
     ToolSpec("create_purchase_order", "Create a purchase order with a supplier.", ToolCategory.EXTERNAL,
              RiskClass.AMBER, False, True, _roles(Role.PROCUREMENT), SideEffect.FINANCIAL_COMMITMENT),

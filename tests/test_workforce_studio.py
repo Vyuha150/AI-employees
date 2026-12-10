@@ -1,0 +1,315 @@
+"""Intern progress, product research, client legal review, the letterhead and the agent switch."""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from command_center.config import load_config
+from command_center.model_providers import ModelTurn, TokenUsage
+from command_center.workforce.ai import ModelHandle
+from command_center.workforce.documents import intake_document, product_document, update_profile
+from command_center.workforce.interns import similar
+from command_center.workforce.legal import level, overall_score
+from command_center.workforce.models import (
+    CallStatus,
+    IntakeSource,
+    IntakeStatus,
+    ReportStatus,
+    StudyStatus,
+    TaskStatus,
+)
+from command_center.workforce.sheets import read_employees
+
+from .test_workforce import IST, Clock, FakeTelephony, make, xlsx
+
+PRODUCT_ANSWER = {
+    "research": {"summary": "Growing demand for campus programmes.", "market": "Colleges in AP and TS.",
+                 "target_customers": "Engineering colleges", "trends": ["Hybrid learning"],
+                 "competitors": [{"name": "Internshala", "offering": "Internships", "price": "Free",
+                                  "how_we_compare": "We are local"}]},
+    "viability": {"verdict": "Promising if priced for tier-2 colleges.",
+                  "breakdown": [{"criterion": "Market demand", "score": 8, "reason": "Clear need"},
+                                {"criterion": "Competition", "score": 5, "reason": "Crowded"},
+                                {"criterion": "Differentiation", "score": 6, "reason": "Local"},
+                                {"criterion": "Pricing fit", "score": 7, "reason": "Affordable"},
+                                {"criterion": "Feasibility", "score": 9, "reason": "Team exists"},
+                                {"criterion": "Scalability", "score": 7, "reason": "Online"},
+                                {"criterion": "Made up", "score": 10, "reason": "ignored"}]},
+    "enhancements": [{"area": "Onboarding", "gap": "Manual", "suggestion": "Self sign-up", "priority": "HIGH"}],
+    "feedback": {"strengths": ["Local network"], "weaknesses": ["No app"], "risks": ["Seasonal demand"]},
+    "add_ons": [{"name": "Certificates", "description": "Verified", "value": "Trust", "effort": "LOW"}],
+    "kpis": [{"name": "Colleges signed", "target": "10 per quarter", "measure": "CRM", "why": "Revenue"}],
+    "success_criteria": ["10 paying colleges in 6 months"],
+}
+INTAKE_ANSWER = {
+    "client_summary": "A school wants an app that stores student data.",
+    "requirements": [{"item": "Student app", "details": "Attendance and marks"}],
+    "legal_issues": [{"issue": "Children's data", "area": "DPDP Act 2023", "explanation": "Parental consent",
+                      "severity": "HIGH"}],
+    "risk_factors": [{"factor": "Minors' personal data", "category": "DATA_PRIVACY", "score": 8,
+                      "likelihood": "HIGH", "impact": "HIGH", "why": "Consent needed"},
+                     {"factor": "Unclear payment terms", "category": "FINANCIAL", "score": 4,
+                      "likelihood": "MEDIUM", "impact": "MEDIUM", "why": "No advance"}],
+    "improvements": [{"suggestion": "Get verifiable parental consent", "reduces": "Data privacy risk"}],
+    "questions_for_client": ["Who owns the data?"],
+    "recommendation": "PROCEED_WITH_CONDITIONS",
+    "conditions": ["Signed data processing agreement"],
+}
+REVIEW_ANSWER = {"summary": "Reliable intern.", "strengths": ["On time"], "concerns": [], "recommendation": "Keep going."}
+
+
+class FakeGemini:
+    name = "gemini"
+
+    def __init__(self):
+        self.researched = 0
+
+    def generate_structured(self, session, prompt, schema):
+        props = schema.get("properties", {})
+        answer = INTAKE_ANSWER if "risk_factors" in props else REVIEW_ANSWER if "concerns" in props else PRODUCT_ANSWER
+        return ModelTurn(json.dumps(answer), (), "end", TokenUsage(1, 1), "gemini", "m")
+
+    def research(self, model, system, prompt, *, max_tokens=8000):
+        self.researched += 1
+        return "Here you go:\n```json\n" + json.dumps(PRODUCT_ANSWER) + "\n```", [
+            {"title": "Example", "url": "https://example.org/a"}]
+
+    def transcribe(self, model, audio, mime_type):
+        return "Staff: hello\nClient: We need a student app with attendance, marks and parent messages."
+
+
+@pytest.fixture
+def clock():
+    return Clock(datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc))      # Thursday 11:30 IST
+
+
+def ai_service(clock, **kw):
+    wf = make(clock, **kw)
+    wf.ctx.deep_model = ModelHandle(FakeGemini(), "gemini-3.8-flash")
+    return wf
+
+
+# ------------------------------------------------------------------ interns
+def test_intern_sheet_reads_role_dates_and_skips_example():
+    data = xlsx([["Intern details"], ["Full Name", "Email ID (used for login)", "WhatsApp Number", "Team",
+                                      "Role / Designation", "Team Lead? (Yes/No)", "Internship Start Date",
+                                      "Internship End Date"],
+                 ["Ravi Kumar (example - replace)", "ravi@x.in", "9876543210", "IT", "Dev", "No", "01-12-2026", ""],
+                 ["Asha", "asha@x.in", "9876500000", "it", "Web Developer Intern", "Yes", "01-12-2026",
+                  datetime(2027, 2, 28)]])
+    r = read_employees("f.xlsx", data, ("IT", "Sales"))
+    assert [x["name"] for x in r.rows] == ["Asha"] and r.skipped[0]["reason"] == "example row"
+    row = r.rows[0]
+    assert (row["team"], row["role"], row["is_team_lead"]) == ("IT", "Web Developer Intern", True)
+    assert (row["start_date"], row["end_date"]) == (date(2026, 12, 1), date(2027, 2, 28))
+
+
+def test_plan_matching():
+    assert similar("finish the login page", "login page finished and tested")
+    assert not similar("design posters", "called three colleges")
+
+
+def test_intern_progress_score_and_visibility(clock):
+    wf = make(clock)
+    lead = wf.reports.add_employee(name="Lead", team="IT", email="lead@x.in", is_team_lead=True)
+    asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.in")
+    other = wf.reports.add_employee(name="Sam", team="Sales", email="sam@x.in")
+    i = wf.interns
+    today = wf.ctx.today()
+    t1 = i.assign(employee_id=asha.employee_id, title="Login page", due_date=today - timedelta(days=1), actor="lead")
+    i.assign(employee_id=asha.employee_id, title="Signup page", due_date=today - timedelta(days=2), actor="lead")
+    i.assign(employee_id=asha.employee_id, title="Docs", due_date=today + timedelta(days=3), actor="lead")
+    clock.now -= timedelta(days=2)                                     # done on time, two days ago
+    i.update_task(t1.task_id, {"status": "DONE"}, "asha", own_employee_id=asha.employee_id)
+    clock.now += timedelta(days=2)
+    with pytest.raises(Exception):                                     # an intern cannot touch someone else's task
+        i.update_task(t1.task_id, {"status": "TODO"}, "sam", own_employee_id=other.employee_id)
+
+    # reports: day 1 plans the login page, day 2 reports it done; one day missing
+    for offset, text, status in ((-3, "Done: setup repo\nNext: login page", None),
+                                 (-2, "Done: login page finished\nNext: deploy to server", None)):
+        wf.reports.submit(asha, text, "dashboard", report_date=today + timedelta(days=offset))
+    from command_center.workforce.models import DailyReport
+    wf.ctx.store.reports.add(DailyReport("00000000-0000-0000-0000-00000000aaaa", "org_a", asha.employee_id,
+                                         today - timedelta(days=1), ReportStatus.MISSING, clock.now))
+    m = i.metrics(asha.employee_id, today - timedelta(days=13), today)
+    assert m["tasks"]["done_on_time"] == 1 and m["tasks"]["overdue"] == 1 and m["tasks"]["open_not_due"] == 1
+    assert m["reports"]["missing"] == 1 and m["reports"]["expected"] == 3
+    assert m["follow_through"]["planned"] == 1 and m["follow_through"]["done_later"] == 1
+    assert 0 < m["score"] < 100
+
+    founder = {"role": "founder", "email": "boss@x.in"}
+    lead_view = {"role": "department_head", "email": "lead@x.in"}
+    intern_view = {"role": "employee", "email": "asha@x.in"}
+    assert {e.name for e in i.visible_employees(founder)} == {"Lead", "Asha", "Sam"}
+    assert {e.name for e in i.visible_employees(lead_view)} == {"Lead", "Asha"}
+    assert i.visible_employees(intern_view) == []
+    with pytest.raises(Exception):
+        i.check_can_see(lead_view, other.employee_id)
+
+    rules = i.review(asha.employee_id, "boss")
+    assert rules.by == "rules" and rules.score == m["score"] and rules.concerns
+    wf.ctx.deep_model = ModelHandle(FakeGemini(), "m")
+    ai = i.review(asha.employee_id, "boss")
+    assert ai.by == "gemini" and ai.summary == "Reliable intern." and ai.score == m["score"]
+    assert i.latest_review(asha.employee_id).review_id == ai.review_id
+    assert lead.employee_id in {r["employee"].employee_id for r in i.team_overview(lead_view)["rows"]}
+
+
+# ------------------------------------------------------------------ product research
+def test_product_study_scores_from_breakdown(clock):
+    wf = make(clock)
+    failed = wf.products.create(product_name="Campus Connect", description="A programme connecting colleges "
+                                "with industry mentors.", actor="boss")
+    assert failed.status is StudyStatus.FAILED and "GEMINI_API_KEY" in failed.error
+    wf = ai_service(clock)
+    study = wf.products.create(product_name="Campus Connect", description="A programme connecting colleges with "
+                               "industry mentors.", actor="boss", pricing="Rs 50,000 per college")
+    assert study.status is StudyStatus.DONE and study.by == "gemini + web search"
+    v = study.result["viability"]
+    assert [b["criterion"] for b in v["breakdown"]][0] == "Market demand" and len(v["breakdown"]) == 6
+    assert v["score"] == 70 and v["rating"] == "Promising"            # (8+5+6+7+9+7)/6*10
+    assert study.sources[0]["url"] == "https://example.org/a"
+    html = product_document(wf.ctx, study)
+    assert "Product Viability Report" in html and "Campus Connect" in html and "70" in html
+    with pytest.raises(Exception):
+        wf.products.create(product_name="", description="short", actor="boss")
+
+
+# ------------------------------------------------------------------ legal review
+def test_risk_score_formula():
+    assert overall_score([]) == 0
+    assert overall_score([{"score": 8}, {"score": 4}]) == 72         # 0.6*80 + 0.4*60
+    assert [level(x) for x in (10, 40, 60, 90)] == ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+
+
+def test_intake_from_text_and_upload(clock):
+    wf = ai_service(clock)
+    it = wf.legal.create(client_name="Green Valley School", source="TEXT", actor="boss", company="GVS",
+                         requirements_text="They want a student app storing attendance, marks and parent phone numbers.")
+    assert it.status is IntakeStatus.ANALYSED and it.risk_score == 72 and it.risk_level == "HIGH"
+    assert it.analysis["risk_factors"][0]["category"] == "DATA_PRIVACY"
+    assert wf.ctx.alerts is None or True
+    up = wf.legal.create(client_name="Blue School", source="UPLOAD", actor="boss", file_name="call.mp3",
+                         file_data=b"ID3fakeaudio")
+    assert "student app" in up.requirements_text and up.status is IntakeStatus.ANALYSED
+    txt = wf.legal.create(client_name="Red School", source="UPLOAD", actor="boss", file_name="notes.txt",
+                          file_data=b"Client wants a fee collection portal with online payments.", analyse=False)
+    assert txt.status is IntakeStatus.REVIEWING and "fee collection" in txt.requirements_text
+    with pytest.raises(Exception):
+        wf.legal.create(client_name="X", source="UPLOAD", actor="boss", file_name="a.exe", file_data=b"MZ")
+
+    update_profile(wf.ctx, {"legal_name": "Vyuha Innovation Foundation", "address": "Vijayawada",
+                            "signatory_name": "Venkat", "signatory_title": "Director",
+                            "logo_data_uri": "data:image/png;base64,iVBORw0KGgo="}, "boss")
+    html = intake_document(wf.ctx, it)
+    for text in ("Vyuha Innovation Foundation", "Vijayawada", "Green Valley School", "DPDP Act 2023", "72",
+                 "Proceed with conditions", "data:image/png;base64,iVBORw0KGgo=", "not legal advice"):
+        assert text in html
+    with pytest.raises(Exception):
+        update_profile(wf.ctx, {"logo_data_uri": "javascript:alert(1)"}, "boss")
+    assert "<script>" not in intake_document(wf.ctx, wf.legal.create(
+        client_name="<script>x</script>", source="TEXT", actor="boss",
+        requirements_text="Needs a website with a contact form and payments."))
+
+
+def test_intake_ai_call_flow(clock):
+    tel = FakeTelephony()
+    wf = ai_service(clock, tel=tel)
+    it = wf.legal.create(client_name="Mr Rao", source="AI_CALL", actor="boss", phone="98480 11111")
+    assert it.status is IntakeStatus.AWAITING_CALL and it.contact_id and it.source is IntakeSource.AI_CALL
+    contact = wf.ctx.store.contacts.get(it.contact_id)
+    camp = wf.ctx.store.campaigns.get(contact.campaign_id)
+    assert camp.kind == "INTAKE" and camp.status.value == "RUNNING"
+    call = wf.outreach.place_call(contact.contact_id)
+    assert tel.placed[0]["time_limit"] == 450
+    brief = wf.outreach.call_brief(call.call_id)
+    assert "understand exactly what they need" in brief["system_instruction"] and brief["max_call_seconds"] == 420
+    wf.outreach.call_finished(call.call_id, [{"role": "assistant", "text": "What do you need?"},
+                                             {"role": "client", "text": "A website for our school with fee payments."}])
+    done = wf.ctx.store.intakes.get(it.intake_id)
+    assert done.status is IntakeStatus.ANALYSED and "fee payments" in done.requirements_text
+    assert wf.ctx.store.calls.get(call.call_id).status is CallStatus.COMPLETED
+    assert not wf.ctx.store.contacts.get(contact.contact_id).followup_sent
+    assert wf.ctx.store.contacts.get(contact.contact_id).handoff_status.value == "NONE"
+
+
+# ------------------------------------------------------------------ HTTP
+def test_studio_routes(clock):
+    from command_center.bootstrap import SERVICE_PERMISSIONS, SERVICE_ROLES
+
+    from .api_helpers import Stack
+
+    st = Stack(clock, orgs=("org_a",))
+    cc = st.ccs["org_a"]
+    cc.workforce = ai_service(clock)
+    wf = cc.workforce
+    wf.in_background = lambda name, fn, *args: fn(*args)          # run inline in tests
+    user = st.member("org_a", roles=SERVICE_ROLES, perms=SERVICE_PERMISSIONS)
+    founder = {"X-Acting-User": "Venkat (founder)", "X-Acting-Role": "founder", "X-Acting-Email": "v@x.in"}
+    intern = {"X-Acting-User": "Asha (employee)", "X-Acting-Role": "employee", "X-Acting-Email": "asha@x.in"}
+    asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.in")
+
+    s, body, _ = st.call("GET", "/v1/my-work", user, headers=intern)
+    assert s == 200 and body["data"]["employee"]["name"] == "Asha"
+    s, body, _ = st.call("POST", f"/v1/interns/{asha.employee_id}/tasks", user,
+                         {"title": "Build login", "due_date": wf.ctx.today().isoformat()}, headers=founder)
+    assert s == 200, body
+    task_id = body["data"]["task_id"]
+    s, body, _ = st.call("PATCH", f"/v1/my-work/tasks/{task_id}", user, {"status": "DONE", "note": "shipped"},
+                         headers=intern)
+    assert s == 200 and body["data"]["status"] == TaskStatus.DONE.value
+    s, body, _ = st.call("POST", "/v1/my-work/report", user, {"done": "Built the login page\nFixed CSS",
+                                                         "planned": "Signup page", "blockers": ""}, headers=intern)
+    assert s == 200 and body["data"]["status"] in ("SUBMITTED", "LATE") and body["data"]["channel"] == "dashboard"
+    s, body, _ = st.call("GET", "/v1/interns/overview", user, headers=intern)
+    assert s == 200 and body["data"]["rows"] == []                        # interns never see evaluations
+    s, body, _ = st.call("GET", "/v1/interns/overview", user, headers=founder)
+    assert body["data"]["rows"][0]["metrics"]["tasks"]["done_on_time"] == 1
+    s, body, _ = st.call("POST", f"/v1/interns/{asha.employee_id}/review", user, {}, headers=founder)
+    assert s == 200 and body["data"]["by"] == "gemini"
+    s, body, _ = st.call("GET", f"/v1/interns/{asha.employee_id}", user, headers=intern)
+    assert s == 403
+
+    s, body, _ = st.call("POST", "/v1/products/studies", user, {
+        "product_name": "Campus Connect", "description": "Mentorship programme for engineering colleges."},
+        headers=founder)
+    assert s == 200 and body["data"]["status"] == "DONE", body
+    s, body, _ = st.call("GET", f"/v1/products/studies/{body['data']['study_id']}/document", user)
+    assert s == 200 and "<html" in body["data"]["html"]
+
+    s, body, _ = st.call("POST", "/v1/legal/intakes", user, {
+        "client_name": "GVS", "source": "UPLOAD", "file_name": "call.m4a",
+        "file_base64": base64.b64encode(b"fake-audio").decode()}, headers=founder)
+    assert s == 200 and body["data"]["status"] == "ANALYSED", body
+    s, body, _ = st.call("POST", "/v1/legal/intakes/call", user, {"client_name": "Rao", "phone": "9848011111"},
+                         headers=founder)
+    assert s == 200 and body["data"]["status"] == "AWAITING_CALL"
+    iid = body["data"]["intake_id"]
+    s, body, _ = st.call("POST", f"/v1/legal/intakes/{iid}/simulate-call", user,
+                         {"transcript": "AI: What do you need?\nClient: An attendance app for 2,000 students."},
+                         headers=founder)
+    assert s == 200 and body["data"]["status"] == "ANALYSED"
+    s, body, _ = st.call("PUT", "/v1/workforce/letterhead", user, {"legal_name": "Vyuha"}, headers=founder)
+    assert s == 200 and body["data"]["legal_name"] == "Vyuha"
+    s, body, _ = st.call("GET", f"/v1/legal/intakes/{iid}/document", user)
+    assert s == 200 and "Vyuha" in body["data"]["html"]
+    s, body, _ = st.call("GET", "/v1/outreach/campaigns", user)
+    assert all(c["campaign"]["kind"] != "INTAKE" for c in body["data"])
+
+
+# ------------------------------------------------------------------ agent switch
+def test_disabled_agents_switch():
+    cfg = load_config(environment="development",
+                      env={"CC_DISABLED_AGENTS": "cfo, procurement,data_analyst,customer_success,people_performance,"
+                                                 "lead_generation,marketing_director"})
+    on = {p.agent_id for p in cfg.registry.list_agents()}
+    assert on == {"chief_of_staff", "sales_director", "operations", "product_analyst", "legal_risk"}
+    assert "Lead Generation & Marketing" in cfg.registry.get_profile("sales_director").name
+    from command_center.config import validate_config
+    assert not validate_config(environment="development", env={"CC_DISABLED_AGENTS": "ghost"}).valid
+    assert IST

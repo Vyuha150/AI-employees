@@ -26,16 +26,22 @@ def attach_workforce(cc: Any, cfg: Any, providers: Any, env: Mapping[str, str], 
 
     org = cc.policy.organization_id
     store = WorkforceStore.postgres(db, org_uuid, org) if db is not None else WorkforceStore.in_memory()
-    model = None
-    try:
-        profile = cfg.models.profile("fast") if "fast" in cfg.models.profiles else cfg.models.profile(
-            cfg.models.default_profile)
-        if profile.provider != "mock":
-            model = ModelHandle(providers.get(profile.provider), profile.model, min(profile.max_tokens, 4000),
-                                profile.effort)
-    except ConfigurationError:
-        log.warning("no model provider for the workforce agents; keyword rules will be used")
+    def handle(name: str, max_tokens: int) -> Any:
+        try:
+            profile = cfg.models.profile(name) if name in cfg.models.profiles else cfg.models.profile(
+                cfg.models.default_profile)
+            if profile.provider != "mock":
+                return ModelHandle(providers.get(profile.provider), profile.model,
+                                   min(profile.max_tokens, max_tokens), profile.effort)
+        except ConfigurationError:
+            log.warning("no model provider for the workforce agents; keyword rules will be used",
+                        extra={"profile": name})
+        return None
+
+    model = handle("fast", 4000)
+    deep_model = handle(cfg.models.default_profile, 12000)
     ctx = Context(org, store, load_settings(config_dir, env), channels or channels_from_env(env), audit=cc.audit,
-                  alerts=cc.alerts, idempotency=cc.idempotency, model=model, clock=cc.clock)
+                  alerts=cc.alerts, idempotency=cc.idempotency, model=model, deep_model=deep_model,
+                  clock=cc.clock)
     cc.workforce = WorkforceService(ctx)
     return cc.workforce

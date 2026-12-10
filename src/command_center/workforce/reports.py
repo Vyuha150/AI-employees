@@ -46,14 +46,16 @@ class ReportsService:
                 self.ctx.mutate(self.s.employees, existing.employee_id, lambda e: replace(
                     e, name=row["name"], team=row["team"], phone=row["phone"] or e.phone,
                     email=row["email"] or e.email, is_team_lead=row["is_team_lead"], active=True,
-                    updated_at=self.ctx.now()))
+                    role=row.get("role") or e.role, start_date=row.get("start_date") or e.start_date,
+                    end_date=row.get("end_date") or e.end_date, updated_at=self.ctx.now()))
                 updated += 1
         self.ctx.record(EventType.EMPLOYEE_UPDATED, object_type="roster", object_id=filename[:100], actor=actor,
                         payload={"created": created, "updated": updated, "skipped": len(sheet.skipped)})
         return {"created": created, "updated": updated, "skipped_rows": sheet.skipped, "columns": sheet.columns}
 
     def add_employee(self, *, name: str, team: str, phone: str | None = None, email: str | None = None,
-                     is_team_lead: bool = False, actor: str = "system") -> Employee:
+                     is_team_lead: bool = False, actor: str = "system", role: str | None = None,
+                     start_date: date | None = None, end_date: date | None = None) -> Employee:
         phone, email = normalize_phone(phone) if phone else None, normalize_email(email) if email else None
         if not name.strip():
             raise ValidationFailedError("employee needs a name", ["name: required"])
@@ -64,14 +66,16 @@ class ReportsService:
                                         ["phone/email: duplicate"])
         now = self.ctx.now()
         emp = Employee(new_id("emp"), self.ctx.organization_id, name.strip()[:200],
-                       match_team(team, self.ctx.settings.reports.teams), now, now, phone, email, bool(is_team_lead))
+                       match_team(team, self.ctx.settings.reports.teams), now, now, phone, email, bool(is_team_lead),
+                       role=(role or "").strip()[:120] or None, start_date=start_date, end_date=end_date)
         self.s.employees.add(emp)
         self.ctx.record(EventType.EMPLOYEE_UPDATED, object_type="employee", object_id=emp.employee_id, actor=actor,
                         payload={"action": "added", "team": emp.team})
         return emp
 
     def update_employee(self, employee_id: str, changes: dict[str, Any], actor: str) -> Employee:
-        allowed = {"name", "team", "phone", "email", "is_team_lead", "active", "on_leave_until"}
+        allowed = {"name", "team", "phone", "email", "is_team_lead", "active", "on_leave_until", "role", "start_date",
+                   "end_date"}
         bad = set(changes) - allowed
         if bad:
             raise ValidationFailedError("unknown employee fields", [f"{b}: not editable" for b in sorted(bad)])
@@ -91,6 +95,11 @@ class ReportsService:
         for k in ("is_team_lead", "active"):
             if k in changes:
                 fields[k] = bool(changes[k])
+        if "role" in changes:
+            fields["role"] = (str(changes["role"] or "").strip()[:120]) or None
+        for k in ("start_date", "end_date"):
+            if k in changes:
+                fields[k] = date.fromisoformat(changes[k]) if changes[k] else None
         if "on_leave_until" in changes:
             fields["on_leave_until"] = date.fromisoformat(changes["on_leave_until"]) if changes["on_leave_until"] else None
 

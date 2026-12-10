@@ -341,6 +341,52 @@ class GeminiModelProvider:
         session.response_schema = schema
         return self.generate(session, user_message)
 
+    # -- single-shot helpers used by the operational agents ---------------------------------
+    def _one_shot(self, model: str, contents: Any, config: Any) -> Any:
+        from google.genai import errors as gerrors
+        try:
+            return self._client.models.generate_content(model=model, contents=contents, config=config)
+        except gerrors.APIError as exc:
+            code = getattr(exc, "code", 0) or 0
+            raise ModelProviderError(f"API error {code}: {getattr(exc, 'message', None) or type(exc).__name__}",
+                                     retryable=code == 429 or code >= 500, provider=self.name, model=model) from None
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
+                                     model=model) from None
+
+    def research(self, model: str, system: str, prompt: str, *, max_tokens: int = 8000) -> tuple[str, list[dict]]:
+        """Answer with Google Search grounding. Returns (text, sources) where each source is
+        {"title", "url"}. JSON output mode cannot be combined with the search tool, so callers ask for
+        JSON in the prompt and parse the text."""
+        from google.genai import types
+        config = types.GenerateContentConfig(system_instruction=system, max_output_tokens=max_tokens,
+                                             tools=[types.Tool(google_search=types.GoogleSearch())])
+        response = self._one_shot(model, prompt, config)
+        candidate = (response.candidates or [None])[0]
+        parts = list(getattr(getattr(candidate, "content", None), "parts", None) or [])
+        text = "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False))
+        sources: list[dict] = []
+        meta = getattr(candidate, "grounding_metadata", None)
+        for chunk in getattr(meta, "grounding_chunks", None) or []:
+            web = getattr(chunk, "web", None)
+            if web is not None and getattr(web, "uri", None):
+                item = {"title": str(getattr(web, "title", "") or web.uri)[:200], "url": str(web.uri)}
+                if item not in sources:
+                    sources.append(item)
+        return text, sources[:20]
+
+    def transcribe(self, model: str, audio: bytes, mime_type: str) -> str:
+        """Transcript of a recorded call, speaker-labelled where the model can tell speakers apart."""
+        from google.genai import types
+        prompt = ("Transcribe this phone call recording. Write one line per turn, starting with the speaker "
+                  "(for example 'Staff:' and 'Client:'). Keep the original meaning; translate to English if another "
+                  "language is spoken. Output only the transcript.")
+        response = self._one_shot(model, [types.Part.from_bytes(data=audio, mime_type=mime_type), prompt],
+                                  types.GenerateContentConfig(max_output_tokens=16000))
+        candidate = (response.candidates or [None])[0]
+        parts = list(getattr(getattr(candidate, "content", None), "parts", None) or [])
+        return "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False)).strip()
+
     def continue_with_tool_result(self, session: ModelSession, turn: ModelTurn,
                                   results: Sequence[Mapping[str, Any]]) -> ModelTurn:
         from google.genai import types

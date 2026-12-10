@@ -21,6 +21,9 @@ T = TypeVar("T")
 
 AGENT_CLIENT = "client_caller"
 AGENT_REPORTS = "employee_reports"
+AGENT_PRODUCT = "product_analyst"
+AGENT_LEGAL = "legal_risk"
+AGENT_INTERNS = "intern_progress"
 
 
 @dataclass
@@ -34,7 +37,8 @@ class Context:
     audit: AuditLogger | None = None
     alerts: Any = None                     # core AlertService
     idempotency: Any = None                # core idempotency store (once-per-day jobs)
-    model: ModelHandle | None = None
+    model: ModelHandle | None = None       # fast model: reading calls and reports
+    deep_model: ModelHandle | None = None  # stronger model: product research, legal review, intern reviews
     clock: Clock = utc_now
 
     # -- time ------------------------------------------------------------------------
@@ -196,4 +200,4 @@ def bullet(items: Sequence[str]) -> str:
     return "\n".join(f"- {i}" for i in items) if items else "- (none)"
 
 
-__all__ = ["AGENT_CLIENT", "AGENT_REPORTS", "Context", "bullet", "is_working_day", "previous_working_day", "replace"]
+__all__ = ["AGENT_CLIENT", "AGENT_INTERNS", "AGENT_LEGAL", "AGENT_PRODUCT", "AGENT_REPORTS", "Context", "bullet", "is_working_day", "previous_working_day", "replace"]
