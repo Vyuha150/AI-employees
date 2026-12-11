@@ -159,6 +159,16 @@ def test_intern_progress_score_and_visibility(clock):
     assert i.latest_review(asha.employee_id).review_id == ai.review_id
     assert lead.employee_id in {r["employee"].employee_id for r in i.team_overview(lead_view)["rows"]}
 
+    # the director's summary: printable page and Excel sheet, weakest intern first
+    from openpyxl import load_workbook
+    import io
+    from command_center.workforce.documents import intern_summary_document, intern_summary_xlsx
+    overview = i.team_overview(founder)
+    html = intern_summary_document(wf.ctx, overview)
+    assert "Intern Progress Summary" in html and "Asha" in html and "overdue Signup page" in html
+    sheet = load_workbook(io.BytesIO(intern_summary_xlsx(overview))).active
+    assert sheet["A3"].value == "Asha" and sheet["D3"].value == m["score"] and sheet["H3"].value == 1
+
 
 # ------------------------------------------------------------------ product research
 def test_product_study_scores_from_breakdown(clock):
@@ -274,6 +284,11 @@ def test_studio_routes(clock):
     assert s == 200 and body["data"]["by"] == "gemini"
     s, body, _ = st.call("GET", f"/v1/interns/{asha.employee_id}", user, headers=intern)
     assert s == 403
+    s, body, _ = st.call("GET", "/v1/interns/summary", user, query={"days": "7"}, headers=founder)
+    assert s == 200, body
+    assert "Asha" in body["data"]["html"] and body["data"]["file_name"].endswith(".xlsx")
+    s, body, _ = st.call("GET", "/v1/interns/summary", user, headers=intern)
+    assert s == 200 and "Asha" not in body["data"]["html"]               # nothing visible to an intern
 
     s, body, _ = st.call("POST", "/v1/products/studies", user, {
         "product_name": "Campus Connect", "description": "Mentorship programme for engineering colleges."},

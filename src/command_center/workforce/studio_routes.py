@@ -16,7 +16,8 @@ from typing import Any
 
 from ..errors import ValidationFailedError
 from ..http_api import OPT_STR, STR, ApiError, Ctx, Route, _paged, obj
-from .documents import PROFILE_FIELDS, get_profile, intake_document, product_document, update_profile
+from .documents import (PROFILE_FIELDS, get_profile, intake_document, intern_summary_document, intern_summary_xlsx,
+                        product_document, update_profile)
 from .models import IntakeSource, IntakeStatus, StudyStatus
 from .routes import _actor, _rows, _wf
 from .service import to_plain
@@ -60,6 +61,18 @@ def _upload(c: Ctx) -> tuple[str | None, bytes | None]:
 def _overview(c: Ctx) -> Any:
     wf = _wf(c)
     return to_plain(wf.interns.team_overview(_viewer(c), _days(c), c.query.get("team") or None))
+
+
+def _summary(c: Ctx) -> Any:
+    """Printable summary (html) and Excel sheet (base64) of the interns the caller may see."""
+    import base64
+
+    wf = _wf(c)
+    overview = wf.interns.team_overview(_viewer(c), _days(c), c.query.get("team") or None)
+    stamp = overview["period"]["end"]
+    return {"html": intern_summary_document(wf.ctx, overview),
+            "file_name": f"intern-progress-{stamp}.xlsx",
+            "file_base64": base64.b64encode(intern_summary_xlsx(overview)).decode()}
 
 
 def _intern(c: Ctx) -> Any:
@@ -239,6 +252,9 @@ def build_studio_routes() -> list[Route]:
         # interns
         R("GET", "/v1/interns/overview", _overview,
           "Every intern you may see with progress score, tasks, reports and follow-through (days, team)", W,
+          query=("days", "team")),
+        R("GET", "/v1/interns/summary", _summary,
+          "Progress summary of the interns you may see: printable page and Excel sheet (days, team)", W,
           query=("days", "team")),
         R("GET", "/v1/interns/{employee_id}", _intern, "One intern: metrics, tasks, reports and AI reviews", W,
           query=("days",)),

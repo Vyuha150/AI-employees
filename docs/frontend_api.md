@@ -1615,6 +1615,15 @@ Every intern you may see with progress score, tasks, reports and follow-through 
 - Response `data`: object
 - Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
 
+#### `GET /v1/interns/summary`
+
+Progress summary of the interns you may see: printable page and Excel sheet (days, team)
+
+- Authentication: Bearer token
+- Query: `days`, `team`
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
 #### `GET /v1/interns/{employee_id}`
 
 One intern: metrics, tasks, reports and AI reviews

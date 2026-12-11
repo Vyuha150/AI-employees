@@ -6,3 +6,8 @@ __pycache__/
 build/
 dist/
 *.whl
+
+# Local secrets (never commit)
+.env
+.env.*
+!.env.example

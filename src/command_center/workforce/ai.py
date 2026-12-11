@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -46,23 +47,50 @@ class ParsedReport:
     by: str
 
 
-def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapping[str, Any]) -> dict | None:
+RETRY_DELAYS = (2.0, 6.0)
+
+
+def _quota_spent(exc: ModelProviderError) -> bool:
+    """429 because the plan's quota is used up (retrying soon will not help), not a short burst."""
+    return "429" in str(exc) and "quota" in str(exc).lower()
+
+
+def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapping[str, Any],
+              fallback: ModelHandle | None = None) -> dict | None:
+    """One JSON answer in the given schema, or None (callers then fall back to rules).
+
+    The schema is enforced by the provider where it can (Gemini structured output) and is also spelled
+    out in the instructions. Busy or rate-limited models are retried twice; a model that rejects the
+    schema is asked again with the schema in the prompt only. If the model stays unavailable, the
+    fallback model (usually the fast one) is tried."""
     if handle is None:
         return None
-    session = ModelSession(getattr(handle.provider, "name", "model"), handle.model, handle.max_tokens, handle.effort,
-                           system)
-    try:
-        turn = handle.provider.generate_structured(session, prompt, schema)
-    except ModelProviderError as exc:
-        log.warning("model call failed; using rules", extra={"error": str(exc)})
-        return None
-    text = (turn.text or "").strip()
-    m = re.search(r"\{.*\}", text, re.S)
-    try:
-        return json.loads(m.group(0) if m else text)
-    except (json.JSONDecodeError, AttributeError):
+    strict = True
+    attempt = 0
+    while True:
+        session = ModelSession(getattr(handle.provider, "name", "model"), handle.model, handle.max_tokens,
+                               handle.effort, f"{system}\n\nAnswer with one JSON object that matches this JSON "
+                               f"Schema exactly (same field names):\n{json.dumps(schema)}", strict_schema=strict)
+        try:
+            turn = handle.provider.generate_structured(session, prompt, schema)
+            break
+        except ModelProviderError as exc:
+            if strict and not exc.retryable and "400" in str(exc):
+                strict = False                      # schema not accepted by this model: prompt-only
+                continue
+            if exc.retryable and not _quota_spent(exc) and attempt < len(RETRY_DELAYS):
+                time.sleep(RETRY_DELAYS[attempt])
+                attempt += 1
+                continue
+            if fallback is not None and fallback.model != handle.model:
+                log.warning("model unavailable; trying the fallback model", extra={"error": str(exc)})
+                return _ask_json(fallback, system, prompt, schema)
+            log.warning("model call failed; using rules", extra={"error": str(exc)})
+            return None
+    data = parse_json_text((turn.text or "").strip())
+    if data is None:
         log.warning("model returned non-JSON; using rules")
-        return None
+    return data
 
 
 ask_json = _ask_json
@@ -80,23 +108,30 @@ def parse_json_text(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def research_json(handle: ModelHandle | None, system: str, prompt: str,
-                  schema: Mapping[str, Any]) -> tuple[dict | None, list[dict], str]:
+def research_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapping[str, Any],
+                  fallback: ModelHandle | None = None) -> tuple[dict | None, list[dict], str]:
     """Ask for JSON, with Google Search when the provider supports it. Returns (data, sources, by)."""
     if handle is None:
         return None, [], "none"
     research = getattr(handle.provider, "research", None)
-    if research is not None:
+    required = [k for k in schema.get("required", []) if isinstance(k, str)]
+    for attempt in range(len(RETRY_DELAYS) + 1) if research is not None else ():
         try:
             text, sources = research(handle.model, system, prompt + "\n\nAnswer with one JSON object matching this "
-                                     f"schema, and nothing else:\n{json.dumps(schema)}", max_tokens=handle.max_tokens)
-            data = parse_json_text(text)
-            if data is not None:
-                return data, sources, "gemini + web search"
-            log.warning("research answer was not JSON; retrying without web search")
+                                     "JSON Schema exactly (same field names), and nothing else:\n"
+                                     f"{json.dumps(schema)}", max_tokens=handle.max_tokens)
         except ModelProviderError as exc:
+            if exc.retryable and not _quota_spent(exc) and attempt < len(RETRY_DELAYS):
+                time.sleep(RETRY_DELAYS[attempt])
+                continue
             log.warning("web research failed; retrying without web search", extra={"error": str(exc)})
-    data = _ask_json(handle, system, prompt, schema)
+            break
+        data = parse_json_text(text)
+        if data is not None and all(k in data for k in required):
+            return data, sources, "gemini + web search"
+        log.warning("research answer did not match the schema; retrying without web search")
+        break
+    data = _ask_json(handle, system, prompt, schema, fallback)
     return data, [], "gemini" if data is not None else "none"
 
 

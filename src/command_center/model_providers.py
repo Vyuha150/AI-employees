@@ -73,6 +73,9 @@ class ModelSession:
     tools: tuple[ToolDefinition, ...] = ()
     messages: list[Any] = field(default_factory=list)
     response_schema: Mapping[str, Any] | None = None
+    # Enforce response_schema natively for this call even when native_json_schema is off globally
+    # (the operational agents' one-shot calls need the exact field names).
+    strict_schema: bool = False
 
 
 class ModelProvider(Protocol):
@@ -277,7 +280,7 @@ class GeminiModelProvider:
             kwargs["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
         if session.response_schema is not None and not session.tools:
             kwargs["response_mime_type"] = "application/json"
-            if self._native_json:
+            if self._native_json or session.strict_schema:
                 kwargs["response_json_schema"] = dict(session.response_schema)
         if thinking and self._thinking_ok:
             cfg = self._thinking(session.effort)

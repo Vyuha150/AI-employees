@@ -275,7 +275,8 @@ class InternService:
                                for t in tasks],
                      "recent_reports": [f"{r.report_date:%d %b}: {r.summary}" for r in recent]}
             import json
-            data = ask_json(handle, REVIEW_SYSTEM, json.dumps(facts, default=str), REVIEW_SCHEMA)
+            data = ask_json(handle, REVIEW_SYSTEM, json.dumps(facts, default=str), REVIEW_SCHEMA,
+                             self.ctx.model)
         if data is not None:
             texts = lambda k: tuple(str(x).strip()[:300] for x in (data.get(k) or []) if str(x).strip())[:4]
             strengths, concerns = texts("strengths"), texts("concerns")

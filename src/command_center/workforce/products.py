@@ -111,7 +111,8 @@ class ProductService:
         prompt = "\n".join(f"{k}: {v}" for k, v in (
             ("Product", study.product_name), ("Description", study.description), ("Target users", study.target_users),
             ("Pricing", study.pricing), ("Stage", study.stage), ("Known competitors", study.competitors)) if v)
-        data, sources, by = research_json(handle, SYSTEM, "Study this product:\n" + prompt, STUDY_SCHEMA)
+        data, sources, by = research_json(handle, SYSTEM, "Study this product:\n" + prompt, STUDY_SCHEMA,
+                                         self.ctx.model)
         if data is None:
             return self._finish(study_id, StudyStatus.FAILED, error="The AI could not complete the study. Try again.")
         result = self._clean(data)

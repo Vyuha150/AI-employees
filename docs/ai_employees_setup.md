@@ -113,6 +113,15 @@ Every action is recorded with the person's name.
 
 Set the letterhead (logo, name, address, GSTIN, signatory) once from **Client Risk Review → Letterhead**.
 
+Intern Progress also has **Print summary** (a one-page summary on the letterhead, weakest first; save as PDF from
+the print dialog) and **Excel** (the same rows as a spreadsheet). Interns created from the sheet must set their
+own password at first sign-in.
+
+The Gemini free tier is enough for all of this except web search in Product Lab
+(it then researches without live sources). Busy models are retried, then the fast model is used instead.
+
+Going live step by step: `docs/go_live_checklist.md`; settings template: `.env.example`.
+
 Agent lineup: Sales, Lead Generation and Marketing work as one agent. CFO, Procurement, Data Analyst,
 Customer Success and People are switched off; each can be switched back on from its page in AI Workforce
 (Command Center) or by editing `CC_DISABLED_AGENTS` (this service).

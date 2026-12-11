@@ -181,7 +181,8 @@ class LegalService:
                               "requirements cannot be reviewed yet.")
         who = intake.client_name + (f" ({intake.company})" if intake.company else "")
         data = ask_json(handle, SYSTEM, f"Client: {who}\nHow we received this: {intake.source.value}\n\n"
-                                        f"What the client said / asked for:\n{intake.requirements_text}", INTAKE_SCHEMA)
+                                        f"What the client said / asked for:\n{intake.requirements_text}", INTAKE_SCHEMA,
+                        self.ctx.model)
         if data is None:
             return self._done(intake_id, IntakeStatus.FAILED, error="The AI could not complete the review. Try again.")
         analysis = self._clean(data)

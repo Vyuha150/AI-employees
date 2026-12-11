@@ -239,3 +239,86 @@ def product_document(ctx: Context, study: ProductStudy) -> str:
 
 
 __all__ = ["PROFILE_FIELDS", "get_profile", "intake_document", "product_document", "update_profile"]
+
+
+# ---------------------------------------------------------------------------------------
+# intern progress summary (for the director): printable page and Excel sheet
+# ---------------------------------------------------------------------------------------
+SUMMARY_HEADERS = ["Intern", "Team", "Role", "Score", "Status", "Tasks on time", "Done late", "Overdue",
+                   "Reports on time", "Late reports", "Missing reports", "Plans done %", "Blockers",
+                   "Overdue tasks", "Latest AI review"]
+
+
+def _pct(v: Any) -> str:
+    return "-" if v is None else f"{v}%"
+
+
+def intern_summary_rows(overview: Mapping[str, Any]) -> list[list[Any]]:
+    """One row per intern, weakest first, so the people needing attention are at the top."""
+    rows = []
+    for item in sorted(overview["rows"], key=lambda r: (r["metrics"]["label"] == "No data yet", r["metrics"]["score"])):
+        e, m, last = item["employee"], item["metrics"], item.get("latest_review")
+        t, rp, ft = m["tasks"], m["reports"], m["follow_through"]
+        no_data = m["label"] == "No data yet"
+        rows.append([e.name, e.team, e.role or "", None if no_data else m["score"], m["label"],
+                     f"{t['done_on_time']}/{t['due']}" if t["due"] else "-", t["done_late"], t["overdue"],
+                     f"{rp['on_time']}/{rp['expected']}" if rp["expected"] else "-", rp["late"], rp["missing"],
+                     _pct(ft["rate"]), m["blockers"]["count"], "; ".join(t["overdue_titles"]),
+                     last.summary if last else ""])
+    return rows
+
+
+def intern_summary_document(ctx: Context, overview: Mapping[str, Any]) -> str:
+    p = get_profile(ctx)
+    period = overview["period"]
+    rows = intern_summary_rows(overview)
+    scored = [r[3] for r in rows if r[3] is not None]
+    attention = [r for r in rows if r[3] is not None and r[3] < 75]
+    table_rows = [[_e(r[0]) + f"<br><span style='color:#666;font-size:8pt'>{_e(r[1])}</span>",
+                   f"<b>{'-' if r[3] is None else r[3]}</b><br>{_e(r[4])}", _e(r[5]), _e(r[7]),
+                   _e(r[8]) + (f"<br>{r[10]} missing" if r[10] else ""), _e(r[11]), _e(r[12])] for r in rows]
+    focus = [f"<b>{_e(r[0])}</b> ({_e(r[4])}, {r[3]}/100)" + (f": overdue {_e(r[13])}" if r[13] else "")
+             for r in attention]
+    body = f"""
+<p>Period: <b>{_e(period["start"])}</b> to <b>{_e(period["end"])}</b> ({period["days"]} days).
+Interns: <b>{len(rows)}</b>. Average score: <b>{round(sum(scored) / len(scored)) if scored else "-"}</b>.
+Need attention: <b>{len(attention)}</b>.</p>
+<p style="font-size:9pt;color:#555">Score out of 100: tasks finished by their due date (40%), daily reports sent on
+time (35%) and planned work done in the following days (25%). On track 75+, Needs attention 50-74, At risk below 50.</p>
+<h3>1. Who needs attention</h3>{_list(focus) if focus else "<p>Everyone is on track.</p>"}
+<h3>2. All interns</h3>
+{_table(["Intern", "Score", "Tasks on time", "Overdue", "Reports on time", "Plans done", "Blockers"], table_rows,
+        ["24%", "14%", "12%", "9%", "17%", "12%", "12%"])}
+"""
+    ref = f"IP-{ctx.local():%Y%m%d}"
+    return _page(p, "Intern Progress Summary", ref, ctx.local(), body,
+                 "Generated from assigned tasks and daily reports in the dashboard.")
+
+
+def intern_summary_xlsx(overview: Mapping[str, Any]) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Intern progress"
+    period = overview["period"]
+    ws.append([f"Intern progress {period['start']} to {period['end']}"])
+    ws["A1"].font = Font(bold=True, size=13)
+    ws.append(SUMMARY_HEADERS)
+    for cell in ws[2]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F3A8A")
+    fills = {"On track": "D9F2E3", "Needs attention": "FFF2CC", "At risk": "F8D7DA"}
+    for row in intern_summary_rows(overview):
+        ws.append(row)
+        if row[4] in fills:
+            ws.cell(ws.max_row, 5).fill = PatternFill("solid", fgColor=fills[row[4]])
+    for col, width in zip("ABCDEFGHIJKLMNO", (24, 14, 20, 8, 16, 13, 10, 9, 15, 12, 15, 13, 10, 40, 60)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "B3"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
