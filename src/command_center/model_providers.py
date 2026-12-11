@@ -76,6 +76,8 @@ class ModelSession:
     # Enforce response_schema natively for this call even when native_json_schema is off globally
     # (the operational agents' one-shot calls need the exact field names).
     strict_schema: bool = False
+    # Per-request timeout for one-shot calls (None: the provider's default).
+    timeout_seconds: float | None = None
 
 
 class ModelProvider(Protocol):
@@ -231,6 +233,13 @@ class ClaudeModelProvider:
 _GEMINI_REFUSALS = frozenset({"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"})
 
 
+def _is_transport_error(exc: BaseException) -> bool:
+    """HTTP client timeouts and connection failures (httpx and similar raise their own classes)."""
+    names = {c.__name__ for c in type(exc).__mro__}
+    return bool(names & {"TimeoutException", "TransportError", "NetworkError", "ConnectError", "ReadTimeout",
+                         "RemoteProtocolError", "ProtocolError"})
+
+
 class GeminiModelProvider:
     """Google Gemini through the google-genai SDK.
 
@@ -282,6 +291,8 @@ class GeminiModelProvider:
             kwargs["response_mime_type"] = "application/json"
             if self._native_json or session.strict_schema:
                 kwargs["response_json_schema"] = dict(session.response_schema)
+        if session.timeout_seconds:
+            kwargs["http_options"] = types.HttpOptions(timeout=int(session.timeout_seconds * 1000))
         if thinking and self._thinking_ok:
             cfg = self._thinking(session.effort)
             if cfg is not None:
@@ -309,6 +320,11 @@ class GeminiModelProvider:
                                      retryable=code == 429 or code >= 500, provider=self.name,
                                      model=session.model) from None
         except (TimeoutError, ConnectionError, OSError) as exc:
+            raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
+                                     model=session.model) from None
+        except Exception as exc:
+            if not _is_transport_error(exc):
+                raise
             raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
                                      model=session.model) from None
 
@@ -356,6 +372,11 @@ class GeminiModelProvider:
         except (TimeoutError, ConnectionError, OSError) as exc:
             raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
                                      model=model) from None
+        except Exception as exc:
+            if not _is_transport_error(exc):
+                raise
+            raise ModelProviderError(f"connection error: {type(exc).__name__}", retryable=True, provider=self.name,
+                                     model=model) from None
 
     def research(self, model: str, system: str, prompt: str, *, max_tokens: int = 8000) -> tuple[str, list[dict]]:
         """Answer with Google Search grounding. Returns (text, sources) where each source is
@@ -363,7 +384,8 @@ class GeminiModelProvider:
         JSON in the prompt and parse the text."""
         from google.genai import types
         config = types.GenerateContentConfig(system_instruction=system, max_output_tokens=max_tokens,
-                                             tools=[types.Tool(google_search=types.GoogleSearch())])
+                                             tools=[types.Tool(google_search=types.GoogleSearch())],
+                                             http_options=types.HttpOptions(timeout=150_000))
         response = self._one_shot(model, prompt, config)
         candidate = (response.candidates or [None])[0]
         parts = list(getattr(getattr(candidate, "content", None), "parts", None) or [])

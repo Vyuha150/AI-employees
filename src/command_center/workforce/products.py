@@ -103,6 +103,14 @@ class ProductService:
         return self.run(study.study_id) if run else study
 
     def run(self, study_id: str) -> ProductStudy:
+        """Research the product. Never leaves the study running: any unexpected error ends it as FAILED."""
+        try:
+            return self._run(study_id)
+        except Exception:
+            log.exception("product study failed", extra={"study_id": study_id})
+            return self._finish(study_id, StudyStatus.FAILED, error="The study stopped unexpectedly. Try again.")
+
+    def _run(self, study_id: str) -> ProductStudy:
         study = self.s.products.get(study_id)
         handle = self.ctx.deep_model or self.ctx.model
         if handle is None:

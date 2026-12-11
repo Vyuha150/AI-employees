@@ -48,6 +48,7 @@ class ParsedReport:
 
 
 RETRY_DELAYS = (2.0, 6.0)
+CALL_TIMEOUT = 150.0            # seconds per request; a hung request is retried, then the fallback model
 
 
 def _quota_spent(exc: ModelProviderError) -> bool:
@@ -70,7 +71,8 @@ def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapp
     while True:
         session = ModelSession(getattr(handle.provider, "name", "model"), handle.model, handle.max_tokens,
                                handle.effort, f"{system}\n\nAnswer with one JSON object that matches this JSON "
-                               f"Schema exactly (same field names):\n{json.dumps(schema)}", strict_schema=strict)
+                               f"Schema exactly (same field names):\n{json.dumps(schema)}", strict_schema=strict,
+                               timeout_seconds=CALL_TIMEOUT)
         try:
             turn = handle.provider.generate_structured(session, prompt, schema)
             break

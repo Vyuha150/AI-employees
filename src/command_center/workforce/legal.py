@@ -174,6 +174,14 @@ class LegalService:
 
     # ------------------------------------------------------------------ analysis
     def analyse(self, intake_id: str) -> ClientIntake:
+        """Review the requirements. Never leaves the intake reviewing: any unexpected error ends it as FAILED."""
+        try:
+            return self._analyse(intake_id)
+        except Exception:
+            log.exception("client review failed", extra={"intake_id": intake_id})
+            return self._done(intake_id, IntakeStatus.FAILED, error="The review stopped unexpectedly. Try again.")
+
+    def _analyse(self, intake_id: str) -> ClientIntake:
         intake = self.s.intakes.get(intake_id)
         handle = self.ctx.deep_model or self.ctx.model
         if handle is None:

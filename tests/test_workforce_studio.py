@@ -328,3 +328,45 @@ def test_disabled_agents_switch():
     from command_center.config import validate_config
     assert not validate_config(environment="development", env={"CC_DISABLED_AGENTS": "ghost"}).valid
     assert IST
+
+
+# ------------------------------------------------------------------ robustness of background jobs
+class _Broken:
+    name = "gemini"
+
+    def generate_structured(self, session, prompt, schema):
+        raise RuntimeError("socket closed unexpectedly")
+
+    def research(self, model, system, prompt, *, max_tokens=8000):
+        raise RuntimeError("socket closed unexpectedly")
+
+
+def test_jobs_never_stay_running_after_unexpected_errors(clock):
+    wf = make(clock)
+    wf.ctx.deep_model = ModelHandle(_Broken(), "m")
+    intake = wf.legal.create(client_name="X", source="TEXT", actor="t", requirements_text="Needs an app for students.")
+    assert intake.status is IntakeStatus.FAILED and "unexpectedly" in intake.error
+    study = wf.products.create(product_name="P", description="A programme for engineering colleges in AP.",
+                               actor="t")
+    assert study.status is StudyStatus.FAILED and "unexpectedly" in study.error
+
+
+def test_gemini_maps_http_timeouts_to_retryable_errors():
+    from command_center.model_providers import GeminiModelProvider, ModelProviderError, ModelSession
+
+    class TimeoutException(Exception):            # same class name httpx uses
+        pass
+
+    class Models:
+        def generate_content(self, **kw):
+            assert kw["config"].http_options.timeout == 5000
+            raise TimeoutException("read timed out")
+
+    class Client:
+        models = Models()
+
+    p = GeminiModelProvider(client=Client())
+    session = ModelSession("gemini", "m", 100, None, "sys", strict_schema=True, timeout_seconds=5)
+    with pytest.raises(ModelProviderError) as err:
+        p.generate_structured(session, "hi", {"type": "object", "properties": {}})
+    assert err.value.retryable
