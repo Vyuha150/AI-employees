@@ -412,6 +412,17 @@ class GeminiModelProvider:
         parts = list(getattr(getattr(candidate, "content", None), "parts", None) or [])
         return "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False)).strip()
 
+    def read_document(self, model: str, data: bytes, mime_type: str) -> str:
+        """Plain text of a document the model can see but that has no text layer (a scanned PDF)."""
+        from google.genai import types
+        prompt = ("Copy out all the text in this document, page by page, keeping headings, lists and tables "
+                  "readable. Translate to English if another language is used. Output only the text.")
+        response = self._one_shot(model, [types.Part.from_bytes(data=data, mime_type=mime_type), prompt],
+                                  types.GenerateContentConfig(max_output_tokens=16000))
+        candidate = (response.candidates or [None])[0]
+        parts = list(getattr(getattr(candidate, "content", None), "parts", None) or [])
+        return "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False)).strip()
+
     def continue_with_tool_result(self, session: ModelSession, turn: ModelTurn,
                                   results: Sequence[Mapping[str, Any]]) -> ModelTurn:
         from google.genai import types

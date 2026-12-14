@@ -81,6 +81,10 @@ class FakeGemini:
     def transcribe(self, model, audio, mime_type):
         return "Staff: hello\nClient: We need a student app with attendance, marks and parent messages."
 
+    def read_document(self, model, data, mime_type):
+        assert mime_type == "application/pdf"
+        return "Scanned brief: hostel booking app storing guardian phone numbers."
+
 
 @pytest.fixture
 def clock():
@@ -225,6 +229,42 @@ def test_intake_from_text_and_upload(clock):
     assert "<script>" not in intake_document(wf.ctx, wf.legal.create(
         client_name="<script>x</script>", source="TEXT", actor="boss",
         requirements_text="Needs a website with a contact form and payments."))
+
+
+def _pdf(text: str | None) -> bytes:
+    """Smallest valid one-page PDF; text=None gives a page with no text layer, like a scan."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode() if text else b""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+
+
+def test_intake_from_pdf_text_and_scanned_pdf(clock):
+    wf = ai_service(clock)
+    brief = "Client needs a college admission portal with online fee payment and marksheet uploads."
+    it = wf.legal.create(client_name="PDF College", source="UPLOAD", actor="boss", file_name="Brief.PDF",
+                         file_data=_pdf(brief), analyse=False)
+    assert "admission portal" in it.requirements_text
+    scan = wf.legal.create(client_name="Scan College", source="UPLOAD", actor="boss", file_name="scan.pdf",
+                           file_data=_pdf(None), analyse=False)
+    assert "hostel booking" in scan.requirements_text
+    with pytest.raises(Exception, match="PDF could not be read"):
+        wf.legal.create(client_name="Bad", source="UPLOAD", actor="boss", file_name="bad.pdf",
+                        file_data=b"not a pdf at all")
+    plain = make(clock)                                   # no Gemini: a scan cannot be read
+    with pytest.raises(Exception, match="no readable text"):
+        plain.legal.create(client_name="Scan", source="UPLOAD", actor="boss", file_name="scan.pdf",
+                           file_data=_pdf(None), analyse=False)
 
 
 def test_intake_ai_call_flow(clock):

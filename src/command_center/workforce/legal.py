@@ -137,6 +137,8 @@ class LegalService:
             return data.decode("utf-8", errors="replace").strip()
         if ext == ".docx":
             return _docx_text(data)
+        if ext == ".pdf":
+            return self._pdf_text(data)
         if ext in AUDIO_TYPES:
             handle = self.ctx.deep_model or self.ctx.model
             transcribe = getattr(getattr(handle, "provider", None), "transcribe", None)
@@ -152,7 +154,26 @@ class LegalService:
                 raise ValidationFailedError("the recording could not be transcribed", ["no speech found"])
             return text
         raise ValidationFailedError("unsupported file type", [
-            "file: audio (" + ", ".join(AUDIO_TYPES) + ") or text (" + ", ".join(TEXT_TYPES + (".docx",)) + ")"])
+            "file: audio (" + ", ".join(AUDIO_TYPES) + ") or text (" + ", ".join(TEXT_TYPES + (".docx", ".pdf")) + ")"])
+
+    def _pdf_text(self, data: bytes) -> str:
+        """Text of a PDF: read directly when it has a text layer, otherwise (a scan) read by Gemini."""
+        text = _pdf_text_layer(data)
+        if len(text) >= MIN_PDF_TEXT:
+            return text
+        handle = self.ctx.deep_model or self.ctx.model
+        read = getattr(getattr(handle, "provider", None), "read_document", None)
+        if read is None:
+            raise ValidationFailedError("this PDF has no readable text",
+                                        ["it looks like a scan; Gemini is needed to read it, or upload a Word file"])
+        from ..model_providers import ModelProviderError
+        try:
+            text = read(handle.model, data, "application/pdf")
+        except ModelProviderError as exc:
+            raise ValidationFailedError("the PDF could not be read", [str(exc)]) from None
+        if not text:
+            raise ValidationFailedError("the PDF could not be read", ["no text found"])
+        return text
 
     # ------------------------------------------------------------------ AI intake call
     def _queue_call(self, intake: ClientIntake) -> ClientIntake:
@@ -233,6 +254,27 @@ class LegalService:
                            description=f"Risk score {score}/100. Review before accepting the work.", agent=AGENT_LEGAL,
                            related_type="intake", related_id=intake_id, dedupe_key=f"intake:{intake_id}")
         return intake
+
+
+MIN_PDF_TEXT = 40  # fewer characters than this means the PDF is a scan with no text layer
+
+
+def _pdf_text_layer(data: bytes) -> str:
+    import io
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError:  # pragma: no cover - pypdf ships with the workforce extra
+        return ""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValidationFailedError("the PDF is password-protected", ["file: remove the password and upload again"])
+        return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
+    except ValidationFailedError:
+        raise
+    except (PdfReadError, ValueError, OSError):
+        raise ValidationFailedError("the PDF could not be read", ["file: not a valid PDF"]) from None
 
 
 def _docx_text(data: bytes) -> str:
