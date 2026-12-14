@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 from ..audit import EventType
-from .base import AGENT_CLIENT, AGENT_INTERNS, AGENT_LEGAL, AGENT_PRODUCT, AGENT_REPORTS, Context
+from .base import AGENT_CLIENT, AGENT_LEGAL, AGENT_PRODUCT, AGENT_REPORTS, Context
 from .models import CallStatus, CampaignStatus, Channel, ContactStatus, HandoffStatus, MessagePurpose, ReportStatus
 from .interns import InternService
 from .legal import LegalService
@@ -23,21 +23,18 @@ from .reports import ReportsService, inbound_record
 log = logging.getLogger("command_center.workforce")
 
 AGENTS = (
-    {"agent_id": AGENT_CLIENT, "name": "AI Client Caller",
-     "mission": "Call clients from the uploaded list, follow up on WhatsApp, hand interested clients to the "
-                "telecaller and send the director a daily summary."},
-    {"agent_id": AGENT_REPORTS, "name": "AI Report Collector",
-     "mission": "Collect daily progress reports from every team on WhatsApp and email, remind anyone who has not "
-                "submitted, and escalate missing reports to team leads and the director."},
-    {"agent_id": AGENT_INTERNS, "name": "AI Intern Progress Reviewer",
-     "mission": "Track intern tasks and deadlines against their daily reports and give the director a scored, "
-                "evidence-based view of each intern's progress."},
-    {"agent_id": AGENT_PRODUCT, "name": "AI Product & Business Analyst",
+    {"agent_id": AGENT_CLIENT, "name": "Sales, Lead Generation & Marketing",
+     "mission": "Call clients from the uploaded list, follow up, hand interested clients to the telecaller and "
+                "send the director a daily call summary."},
+    {"agent_id": AGENT_REPORTS, "name": "Operations & Delivery",
+     "mission": "Collect daily progress reports, remind anyone who has not submitted, escalate missing reports, "
+                "and track intern tasks and deadlines into a scored view of each intern's progress."},
+    {"agent_id": AGENT_PRODUCT, "name": "Product & Business Analyst",
      "mission": "Research our products in the market, score their viability and list improvements, add-ons, KPIs "
                 "and success criteria."},
-    {"agent_id": AGENT_LEGAL, "name": "AI Legal, Compliance & Risk Officer",
-     "mission": "Review each new client's requirements for legal issues and risks, score them and produce a "
-                "printable review on the company letterhead."},
+    {"agent_id": AGENT_LEGAL, "name": "Legal, Compliance & Risk Officer",
+     "mission": "Review each new client's requirements for legal issues and risks (including AI requirement "
+                "calls), score them and produce a printable review on the company letterhead."},
 )
 
 STALE_JOB = timedelta(minutes=15)

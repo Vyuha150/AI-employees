@@ -19,11 +19,14 @@ from .store import WorkforceStore
 log = logging.getLogger("command_center.workforce")
 T = TypeVar("T")
 
-AGENT_CLIENT = "client_caller"
-AGENT_REPORTS = "employee_reports"
+# The workforce jobs belong to the organisation's existing agents (no separate agents):
+#   client calls, leads and follow-ups -> Sales, Lead Generation & Marketing
+#   daily reports and intern progress  -> Operations & Delivery
+AGENT_CLIENT = "sales_director"
+AGENT_REPORTS = "operations"
 AGENT_PRODUCT = "product_analyst"
 AGENT_LEGAL = "legal_risk"
-AGENT_INTERNS = "intern_progress"
+AGENT_INTERNS = AGENT_REPORTS
 
 
 @dataclass
