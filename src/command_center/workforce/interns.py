@@ -267,7 +267,9 @@ class InternService:
                                             and r.summary), key=lambda r: r.report_date)[-10:]
         tasks = [t for t in self.tasks_for(employee_id) if t.status is not TaskStatus.CANCELLED][:20]
         data = None
-        handle = self.ctx.deep_model or self.ctx.model
+        # Someone is waiting on the page for this short write-up: the fast model answers in seconds, the
+        # deep one is only the backup (it can take minutes when it is busy).
+        handle, backup = (self.ctx.model, self.ctx.deep_model) if self.ctx.model else (self.ctx.deep_model, None)
         if handle is not None:
             facts = {"intern": e.name, "team": e.team, "role": e.role, "metrics": m,
                      "tasks": [{"title": t.title, "due": t.due_date.isoformat(), "status": t.status.value,
@@ -275,8 +277,7 @@ class InternService:
                                for t in tasks],
                      "recent_reports": [f"{r.report_date:%d %b}: {r.summary}" for r in recent]}
             import json
-            data = ask_json(handle, REVIEW_SYSTEM, json.dumps(facts, default=str), REVIEW_SCHEMA,
-                             self.ctx.model)
+            data = ask_json(handle, REVIEW_SYSTEM, json.dumps(facts, default=str), REVIEW_SCHEMA, backup)
         if data is not None:
             texts = lambda k: tuple(str(x).strip()[:300] for x in (data.get(k) or []) if str(x).strip())[:4]
             strengths, concerns = texts("strengths"), texts("concerns")

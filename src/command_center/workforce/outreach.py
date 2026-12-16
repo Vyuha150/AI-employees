@@ -316,6 +316,9 @@ class OutreachService:
             CallOutcome.UNCLEAR: "We tried to reach you today. Reply here if you would like to know more.",
             CallOutcome.NO_ANSWER: "We tried to call you. Reply here if you would like to know more.",
         }
+        if outcome is CallOutcome.INTERESTED and c.callback_time:
+            # They asked for a later time: "shortly" would promise the wrong thing.
+            lines[outcome] = "Thank you for your interest. Our team member will call you back at the time you asked."
         body = f"Hello {c.name}, this is {st.organization_name}. {lines.get(outcome, lines[CallOutcome.UNCLEAR])}"
         self.ctx.send_whatsapp(c.phone, MessagePurpose.CLIENT_FOLLOWUP,
                                {"contact_name": c.name, "organization_name": st.organization_name, "outcome": outcome.value},
@@ -426,11 +429,13 @@ How to run the call:
         stats = self.day_stats(now)
         if stats["calls"] == 0 and not stats["interested"] and not force:
             return stats                                       # quiet day: nothing to report
+        name = self.ctx.settings.telecaller.name
+        telecaller = name if name and "PLACEHOLDER" not in name else "the telecaller"
         body = (f"Client calls summary for {local.date():%d %b %Y}\n"
                 f"Calls placed: {stats['calls']} | Conversations: {stats['conversations']}\n"
                 f"Interested: {len(stats['interested'])} | Not interested: {stats['not_interested']} | "
                 f"No answer/busy: {stats['no_answer']} | Do not call: {stats['do_not_call']}\n\n"
-                f"Interested clients (sent to {self.ctx.settings.telecaller.name}):\n"
+                f"Interested clients (sent to {telecaller}):\n"
                 + bullet([f"{i['name']} ({i['phone']}) - {i['reason']}: {i['summary']}" for i in stats["interested"]]))
         self.ctx.notify(self.ctx.settings.director, MessagePurpose.DIRECTOR_SUMMARY,
                         f"Client calls summary - {local.date():%d %b %Y}", body,
@@ -541,6 +546,10 @@ def parse_transcript(text: str) -> list[dict[str, str]]:
     """'AI: hello\\nClient: price?' -> [{"role": "assistant", ...}, {"role": "client", ...}]. Lines without a
     speaker continue the previous turn; a transcript with no speakers is treated as the client talking."""
     turns: list[dict[str, str]] = []
+    # A transcript pasted on one line ("AI: hello. Client: yes ...") is split before each speaker label that
+    # follows the end of a sentence, so the client's words are not folded into the AI's turn.
+    text = re.sub(r"(?<=[.!?\"')])\s+(?=(?:AI|Bot|Assistant|Agent|Client|Customer|Caller|Them|User)\s*:)", "\n",
+                  text or "", flags=re.I)
     for line in text.splitlines():
         m = re.match(r"^\s*(ai|bot|assistant|agent|us|client|customer|caller|them|user)\s*:\s*(.*)$", line, re.I)
         if m:

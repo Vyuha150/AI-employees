@@ -410,3 +410,20 @@ def test_gemini_maps_http_timeouts_to_retryable_errors():
     with pytest.raises(ModelProviderError) as err:
         p.generate_structured(session, "hi", {"type": "object", "properties": {}})
     assert err.value.retryable
+
+
+def test_intern_review_asks_the_fast_model_first(clock):
+    """Someone waits on the page for a review: the fast model answers it; the busy deep model is not asked."""
+    wf = make(clock)
+    asha = wf.reports.add_employee(name="Asha", team="Web", email="asha@x.in", actor="boss")
+
+    class Unused:
+        name = "gemini"
+
+        def generate_structured(self, session, prompt, schema):
+            raise AssertionError("the deep model should not be asked when the fast one answers")
+
+    wf.ctx.model = ModelHandle(FakeGemini(), "fast")
+    wf.ctx.deep_model = ModelHandle(Unused(), "deep")
+    review = wf.interns.review(asha.employee_id, "boss")
+    assert review.by == "gemini" and review.summary == "Reliable intern."

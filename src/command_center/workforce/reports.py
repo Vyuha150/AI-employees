@@ -34,8 +34,17 @@ class ReportsService:
         self.s = ctx.store
 
     # ------------------------------------------------------------------ roster
+    def _known_teams(self) -> tuple[str, ...]:
+        """Configured teams, then teams people are already in, so 'web team' joins the existing 'Web' team
+        instead of starting a second one."""
+        teams = list(self.ctx.settings.reports.teams)
+        for e in self.s.employees.list():
+            if e.team and e.team not in teams:
+                teams.append(e.team)
+        return tuple(teams)
+
     def import_roster(self, filename: str, data: bytes, actor: str) -> dict[str, Any]:
-        sheet = read_employees(filename, data, self.ctx.settings.reports.teams)
+        sheet = read_employees(filename, data, self._known_teams())
         created = updated = 0
         for row in sheet.rows:
             existing = self._find_employee(row["phone"], row["email"])
@@ -66,7 +75,7 @@ class ReportsService:
                                         ["phone/email: duplicate"])
         now = self.ctx.now()
         emp = Employee(new_id("emp"), self.ctx.organization_id, name.strip()[:200],
-                       match_team(team, self.ctx.settings.reports.teams), now, now, phone, email, bool(is_team_lead),
+                       match_team(team, self._known_teams()), now, now, phone, email, bool(is_team_lead),
                        role=(role or "").strip()[:120] or None, start_date=start_date, end_date=end_date)
         self.s.employees.add(emp)
         self.ctx.record(EventType.EMPLOYEE_UPDATED, object_type="employee", object_id=emp.employee_id, actor=actor,
@@ -83,7 +92,7 @@ class ReportsService:
         if "name" in changes:
             fields["name"] = str(changes["name"]).strip()[:200]
         if "team" in changes:
-            fields["team"] = match_team(str(changes["team"]), self.ctx.settings.reports.teams)
+            fields["team"] = match_team(str(changes["team"]), self._known_teams())
         if "phone" in changes:
             fields["phone"] = normalize_phone(changes["phone"]) if changes["phone"] else None
             if changes["phone"] and fields["phone"] is None:

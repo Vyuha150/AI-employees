@@ -36,6 +36,7 @@ from command_center.workforce.models import (
     ContactStatus,
     DeliveryStatus,
     InterestReason,
+    MessagePurpose,
     ReportStatus,
 )
 from command_center.workforce.service import WorkforceService
@@ -475,3 +476,43 @@ def test_email_replies_are_read_as_reports(clock, monkeypatch):
     spam = [m for m in wf.ctx.store.inbox.list() if m.sender == "spam@x.com"][0]
     assert spam.handled_as == "ignored"
     assert strip_quoted("ok\n\nSent from my iPhone") == "ok"
+
+
+# ------------------------------------------------------------------ found in the demo run
+def test_one_line_transcript_keeps_the_clients_words():
+    from command_center.workforce.outreach import parse_transcript
+    turns = parse_transcript("AI: Hello, this is Alex from Vyuha. Client: Yes, we need a website, send details.")
+    assert turns == [{"role": "assistant", "text": "Hello, this is Alex from Vyuha."},
+                     {"role": "client", "text": "Yes, we need a website, send details."}]
+    # a colon inside what someone says is not a new speaker
+    assert parse_transcript("AI: hi\nClient: tell the agent: call later")[1]["text"] == "tell the agent: call later"
+
+
+def test_summary_and_followup_wording_without_a_telecaller(clock):
+    class Fake:
+        name = "gemini"
+
+        def generate_structured(self, session, prompt, schema):
+            return ModelTurn(json.dumps({"outcome": "INTERESTED", "interest_reason": "CALL_BACK",
+                                         "summary": "Busy, call next week", "callback_time": "next week"}),
+                             (), "end", TokenUsage(1, 1), "gemini", "m")
+
+    wf = make(clock, sett=settings(telecaller={"name": "PLACEHOLDER", "phone": None, "email": None}),
+              model=ModelHandle(Fake(), "m"))
+    out = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="Devesh")
+    wf.outreach.approve(out["campaign"].campaign_id, "Director")
+    ravi = sorted(wf.ctx.store.contacts.list(), key=lambda c: c.row_number)[0]
+    wf.outreach.simulate_call(ravi.contact_id, "AI: Hello\nClient: busy now, call me next week", "Devesh")
+    bodies = [m.body for m in wf.ctx.store.outbox.list()]
+    assert any("call you back at the time you asked" in b for b in bodies)
+    assert not any("call you shortly" in b for b in bodies)
+    wf.outreach.daily_summary(force=True)
+    summary = [m.body for m in wf.ctx.store.outbox.list() if m.purpose is MessagePurpose.DIRECTOR_SUMMARY][0]
+    assert "sent to the telecaller" in summary and "PLACEHOLDER" not in summary
+
+
+def test_sheet_team_joins_an_existing_team(clock):
+    wf = make(clock)
+    wf.reports.add_employee(name="Asha", team="Web", phone="9811111111", email=None, is_team_lead=True, actor="boss")
+    wf.reports.import_roster("e.csv", b"Name,Team,Email\nVamsi,web team,vamsi@x.org\n", "boss")
+    assert {e.team for e in wf.ctx.store.employees.list()} == {"Web"}
