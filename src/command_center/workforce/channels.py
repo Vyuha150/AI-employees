@@ -10,6 +10,7 @@ Environment variables (names only; values are secrets):
              WHATSAPP_API_VERSION (optional, default v23.0)
   Email:     SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, SMTP_FROM (same names as the
              Command Center), IMAP_HOST, IMAP_PORT, IMAP_USER, IMAP_PASS (for reading report replies)
+  Meta Ads:  META_ADS_ACCESS_TOKEN, META_AD_ACCOUNT_ID, META_API_VERSION (read only; see ads.py)
   Public:    CC_PUBLIC_BASE_URL (https address Plivo calls back on), CC_WEBHOOK_SECRET
 """
 
@@ -289,12 +290,14 @@ class Channels:
     webhook_secret: str = field(default="", repr=False)
     whatsapp_app_secret: str | None = field(default=None, repr=False)
     whatsapp_verify_token: str | None = field(default=None, repr=False)
+    ads: Any = None                          # MetaAds client (ads.py) or None when not connected
 
     def status(self) -> dict[str, Any]:
         return {"calls": "live" if not self.telephony.simulated else "simulated",
                 "whatsapp": "live" if not self.whatsapp.simulated else "simulated",
                 "email": "live" if not self.mailer.simulated else "simulated",
                 "email_inbox": "live" if self.inbox else "off",
+                "meta_ads": "live" if self.ads is not None else "off",
                 "public_base_url": bool(self.public_base_url)}
 
 
@@ -316,6 +319,8 @@ def channels_from_env(env: Mapping[str, str]) -> Channels:
     inbox = None
     if env.get("IMAP_HOST") and env.get("IMAP_USER") and env.get("IMAP_PASS"):
         inbox = ImapInbox(env["IMAP_HOST"], int(env.get("IMAP_PORT") or 993), env["IMAP_USER"], env["IMAP_PASS"])
+    from .ads import ads_from_env
     return Channels(tel, wa, mail, inbox, (env.get("CC_PUBLIC_BASE_URL") or "").rstrip("/") or None,
                     env.get("CC_WEBHOOK_SECRET") or _secrets.token_hex(32),
-                    env.get("WHATSAPP_APP_SECRET") or None, env.get("WHATSAPP_VERIFY_TOKEN") or None)
+                    env.get("WHATSAPP_APP_SECRET") or None, env.get("WHATSAPP_VERIFY_TOKEN") or None,
+                    ads_from_env(env))

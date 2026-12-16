@@ -2109,6 +2109,84 @@ Printable review on the letterhead (HTML)
 - Response `data`: object
 - Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
 
+#### `GET /v1/ads/status`
+
+Whether the Meta ad account is connected
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `GET /v1/ads/reviews`
+
+Meta Ads reviews
+
+- Authentication: Bearer token
+- Query: `limit`, `offset`
+- Pagination: offset (`limit`, `offset`, `meta.pagination.next_offset`)
+- Response `data`: page object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/ads/reviews`
+
+Review Meta ad results for the last 7, 14, 30 or 90 days (read only; runs in the background)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "days": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/ads/reviews/{review_id}`
+
+One Meta Ads review
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/workforce/channels/test-email`
+
+Send one test email to check the email account (workforce:approve)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "to": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "to"
+  ],
+  "type": "object"
+}
+```
+
 #### `GET /v1/workforce/letterhead`
 
 Company details printed on documents

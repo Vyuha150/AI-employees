@@ -214,6 +214,7 @@ class MessagePurpose(StrEnum):
     REPORT_REMINDER = "REPORT_REMINDER"
     REPORT_ESCALATION = "REPORT_ESCALATION"
     REPORT_ACK = "REPORT_ACK"
+    TEST = "TEST"                # one-off check that a channel works
 
 
 class DeliveryStatus(StrEnum):
@@ -332,6 +333,31 @@ class ProductStudy:
     sources: tuple[Mapping[str, str], ...] = ()
     error: str | None = None
     by: str | None = None                        # gemini (with web search) | gemini | none
+    version: int = 0
+
+
+# ---------------------------------------------------------------------------------------
+# Meta Ads review (Sales, Lead Generation & Marketing)
+# ---------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class AdReview:
+    review_id: str
+    organization_id: str
+    status: StudyStatus                          # QUEUED while reading Meta and reviewing
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    days: int
+    since: date
+    until: date
+    account_id: str | None = None
+    account: Mapping[str, Any] = field(default_factory=dict)      # name, currency, status, timezone
+    totals: Mapping[str, Any] = field(default_factory=dict)
+    campaigns: tuple[Mapping[str, Any], ...] = ()                 # one row per campaign that ran
+    flags: tuple[Mapping[str, str], ...] = ()                     # problems found by fixed rules
+    result: Mapping[str, Any] = field(default_factory=dict)       # summary, working, not working, actions
+    by: str | None = None                        # gemini | rules
+    error: str | None = None
     version: int = 0
 
 

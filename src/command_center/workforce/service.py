@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from ..audit import EventType
 from .base import AGENT_CLIENT, AGENT_LEGAL, AGENT_PRODUCT, AGENT_REPORTS, Context
 from .models import CallStatus, CampaignStatus, Channel, ContactStatus, HandoffStatus, MessagePurpose, ReportStatus
+from .ads import AdsService
 from .interns import InternService
 from .legal import LegalService
 from .models import IntakeStatus, StudyStatus
@@ -24,8 +25,8 @@ log = logging.getLogger("command_center.workforce")
 
 AGENTS = (
     {"agent_id": AGENT_CLIENT, "name": "Sales, Lead Generation & Marketing",
-     "mission": "Call clients from the uploaded list, follow up, hand interested clients to the telecaller and "
-                "send the director a daily call summary."},
+     "mission": "Call clients from the uploaded list, follow up, hand interested clients to the telecaller, "
+                "send the director a daily call summary and review Meta ad results."},
     {"agent_id": AGENT_REPORTS, "name": "Operations & Delivery",
      "mission": "Collect daily progress reports, remind anyone who has not submitted, escalate missing reports, "
                 "and track intern tasks and deadlines into a scored view of each intern's progress."},
@@ -48,6 +49,7 @@ class WorkforceService:
         self.interns = InternService(ctx)
         self.products = ProductService(ctx)
         self.legal = LegalService(ctx, self.outreach)
+        self.ads = AdsService(ctx)
         self.outreach.intake_handler = self.legal.call_completed
         self._last_email_poll: datetime | None = None
         self._tick_lock = threading.Lock()
@@ -74,6 +76,11 @@ class WorkforceService:
         for it in self.ctx.store.intakes.list(lambda x: x.status is IntakeStatus.REVIEWING and x.updated_at < cutoff):
             self.ctx.mutate(self.ctx.store.intakes, it.intake_id, lambda x: None if x.status is not IntakeStatus.REVIEWING
                             else replace(x, status=IntakeStatus.FAILED, error="Interrupted. Run the review again.",
+                                         updated_at=self.ctx.now()))
+            n += 1
+        for ar in self.ctx.store.ad_reviews.list(lambda x: x.status is StudyStatus.QUEUED and x.updated_at < cutoff):
+            self.ctx.mutate(self.ctx.store.ad_reviews, ar.review_id, lambda x: None if x.status is not StudyStatus.QUEUED
+                            else replace(x, status=StudyStatus.FAILED, error="Interrupted. Run it again.",
                                          updated_at=self.ctx.now()))
             n += 1
         return n

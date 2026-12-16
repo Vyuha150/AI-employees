@@ -145,6 +145,8 @@ class EventType(StrEnum):
     INTERN_TASK_ASSIGNED = "intern_task.assigned"
     INTERN_TASK_UPDATED = "intern_task.updated"
     INTERN_REVIEWED = "intern.reviewed"
+    AD_REVIEW_CREATED = "ad_review.created"
+    AD_REVIEW_COMPLETED = "ad_review.completed"
 
 
 def _json_default(value: Any) -> Any:

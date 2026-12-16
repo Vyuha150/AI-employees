@@ -1,4 +1,5 @@
-"""HTTP routes for intern progress, product research, client legal review and the letterhead.
+"""HTTP routes for intern progress, product research, client legal review, Meta Ads reviews, the email
+check and the letterhead.
 
 The Command Center signs in people and calls these through its server with the shared service account.
 It sends who is acting in X-Acting-User (name), X-Acting-Email and X-Acting-Role. Those headers decide
@@ -242,6 +243,42 @@ def _intake_view(c: Ctx) -> Any:
 
 
 # ---------------------------------------------------------------------------------------
+# Meta Ads review
+# ---------------------------------------------------------------------------------------
+def _ad_reviews(c: Ctx, limit: int, offset: int) -> list:
+    wf = _wf(c)
+    items = sorted(wf.ctx.store.ad_reviews.list(), key=lambda s: s.created_at, reverse=True)
+    return _rows(items, limit, offset)
+
+
+def _ad_review_create(c: Ctx) -> Any:
+    wf = _wf(c, "workforce:manage")
+    review = wf.ads.create(days=int(c.body.get("days") or 7), actor=_actor(c), run=False)
+    wf.in_background("ad-review", wf.ads.run, review.review_id)
+    return to_plain(wf.ctx.store.ad_reviews.get(review.review_id))
+
+
+# ---------------------------------------------------------------------------------------
+# email check
+# ---------------------------------------------------------------------------------------
+def _test_email(c: Ctx) -> Any:
+    """Send one short email to check the SMTP account works (nothing else is sent)."""
+    from .models import MessagePurpose
+    from .sheets import normalize_email
+
+    wf = _wf(c, "workforce:approve")
+    to = normalize_email(c.body.get("to"))
+    if not to:
+        raise ApiError(422, "VALIDATION_FAILED", "to: a valid email address is required")
+    msg = wf.ctx.send_email(to, MessagePurpose.TEST, "Test email from the AI Employees",
+                            "This is a test email from the AI Employees.\n\nIf you can read it, outgoing email "
+                            "works: daily report requests, reminders and summaries will be delivered.",
+                            agent="operations")
+    return {"status": msg.status.value, "simulated": wf.ctx.channels.mailer.simulated, "error": msg.error,
+            "to": to}
+
+
+# ---------------------------------------------------------------------------------------
 # route table
 # ---------------------------------------------------------------------------------------
 def build_studio_routes() -> list[Route]:
@@ -302,6 +339,18 @@ def build_studio_routes() -> list[Route]:
         R("GET", "/v1/legal/intakes/{intake_id}/document",
           lambda c: {"html": intake_document(_wf(c).ctx, _wf(c).ctx.store.intakes.get(c.params["intake_id"]))},
           "Printable review on the letterhead (HTML)", W),
+        # Meta Ads
+        R("GET", "/v1/ads/status", lambda c: _wf(c).ads.status(), "Whether the Meta ad account is connected", W),
+        R("GET", "/v1/ads/reviews", _paged(_ad_reviews), "Meta Ads reviews", W, query=("limit", "offset"),
+          paginated=True, response="page"),
+        R("POST", "/v1/ads/reviews", _ad_review_create,
+          "Review Meta ad results for the last 7, 14, 30 or 90 days (read only; runs in the background)", W,
+          body=obj({}, {"days": INT_OPT})),
+        R("GET", "/v1/ads/reviews/{review_id}",
+          lambda c: to_plain(_wf(c).ctx.store.ad_reviews.get(c.params["review_id"])), "One Meta Ads review", W),
+        # email check
+        R("POST", "/v1/workforce/channels/test-email", _test_email,
+          "Send one test email to check the email account (workforce:approve)", W, body=obj({"to": STR})),
         # letterhead
         R("GET", "/v1/workforce/letterhead", lambda c: to_plain(get_profile(_wf(c).ctx)),
           "Company details printed on documents", W),
