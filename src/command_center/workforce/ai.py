@@ -144,7 +144,7 @@ CALL_SCHEMA = {
     "type": "object",
     "properties": {
         "outcome": {"type": "string", "enum": ["INTERESTED", "NOT_INTERESTED", "UNCLEAR", "WRONG_NUMBER", "DO_NOT_CALL"]},
-        "interest_reason": {"type": ["string", "null"], "enum": ["PRICE", "DEMO", "CALL_BACK", "OTHER", None]},
+        "interest_reason": {"type": ["string", "null"], "enum": ["PRICE", "DEMO", "CALL_BACK", "WANTS_DETAILS", "OTHER", None]},
         "summary": {"type": "string"},
         "callback_time": {"type": ["string", "null"]},
     },
@@ -153,8 +153,9 @@ CALL_SCHEMA = {
 
 CALL_SYSTEM = """You review transcripts of short sales calls made by an AI assistant and label the outcome.
 Rules:
-- INTERESTED: the client asked about price or fees, asked for a demo or meeting, or asked to be called back later.
-  Set interest_reason to PRICE, DEMO or CALL_BACK (OTHER for any other clear interest).
+- INTERESTED: the client asked about price or fees, asked for a demo or meeting, asked to be called back later,
+  or asked for details to be sent. Set interest_reason to PRICE, DEMO, CALL_BACK or WANTS_DETAILS
+  (OTHER for any other clear interest).
 - NOT_INTERESTED: the client clearly declined.
 - WRONG_NUMBER: the person is not the intended client or organisation.
 - DO_NOT_CALL: the client asked never to be contacted again.
@@ -172,6 +173,7 @@ def transcript_text(turns: Sequence[Mapping[str, str]]) -> str:
 _PRICE = re.compile(r"\b(price|pricing|cost|costs|fee|fees|charges?|how much|rate|quotation|quote|budget)\b", re.I)
 _DEMO = re.compile(r"\b(demo|demonstration|meeting|presentation|show me|visit|come and)\b", re.I)
 _CALLBACK = re.compile(r"\b(call (me )?(back|later|tomorrow)|busy now|in a meeting|later today|after \d|next week)\b", re.I)
+_DETAILS = re.compile(r"\b(send (me |us )?(the )?(details|brochure|information|info)|share (the )?(details|brochure)|whatsapp (me )?(the )?details|mail (me )?(the )?details)\b", re.I)
 _NO = re.compile(r"\b(not interested|no thanks|no thank you|don'?t need|not required|not now|we already have)\b", re.I)
 _DNC = re.compile(r"\b(don'?t call|do not call|stop calling|remove (my|this) number|never call)\b", re.I)
 _WRONG = re.compile(r"\b(wrong number|no such|not (him|her|the person)|you have the wrong)\b", re.I)
@@ -211,6 +213,9 @@ def _rules_call(text: str) -> CallVerdict:
         if rx.search(text):
             return CallVerdict(CallOutcome.INTERESTED, reason, f"Interested ({reason.value.lower().replace('_', ' ')}). "
                                f"Client said: \"{snippet}\"", None, "rules")
+    if _DETAILS.search(text):
+        return CallVerdict(CallOutcome.INTERESTED, InterestReason.WANTS_DETAILS,
+                           f"Interested (wants details). Client said: \"{snippet}\"", None, "rules")
     if _NO.search(text):
         return CallVerdict(CallOutcome.NOT_INTERESTED, None, f"Not interested. Client said: \"{snippet}\"", None, "rules")
     if re.search(r"\b(yes|sure|interested|tell me more|okay send|send (me )?details)\b", text, re.I):

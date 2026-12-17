@@ -37,6 +37,7 @@ from .models import (
     Contact,
     ContactStatus,
     HandoffStatus,
+    InterestReason,
     MessagePurpose,
 )
 from .sheets import read_contacts
@@ -319,6 +320,8 @@ class OutreachService:
         if outcome is CallOutcome.INTERESTED and c.callback_time:
             # They asked for a later time: "shortly" would promise the wrong thing.
             lines[outcome] = "Thank you for your interest. Our team member will call you back at the time you asked."
+        elif outcome is CallOutcome.INTERESTED and c.interest_reason is InterestReason.WANTS_DETAILS:
+            lines[outcome] = "Thank you for your interest. Our team member will share the details with you shortly."
         body = f"Hello {c.name}, this is {st.organization_name}. {lines.get(outcome, lines[CallOutcome.UNCLEAR])}"
         self.ctx.send_whatsapp(c.phone, MessagePurpose.CLIENT_FOLLOWUP,
                                {"contact_name": c.name, "organization_name": st.organization_name, "outcome": outcome.value},

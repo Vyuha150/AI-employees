@@ -56,6 +56,7 @@ class InterestReason(StrEnum):
     PRICE = "PRICE"
     DEMO = "DEMO"
     CALL_BACK = "CALL_BACK"
+    WANTS_DETAILS = "WANTS_DETAILS"       # asked for details to be sent
     OTHER = "OTHER"
 
 

@@ -516,3 +516,66 @@ def test_sheet_team_joins_an_existing_team(clock):
     wf.reports.add_employee(name="Asha", team="Web", phone="9811111111", email=None, is_team_lead=True, actor="boss")
     wf.reports.import_roster("e.csv", b"Name,Team,Email\nVamsi,web team,vamsi@x.org\n", "boss")
     assert {e.team for e in wf.ctx.store.employees.list()} == {"Web"}
+
+
+def test_send_me_details_is_its_own_interest_reason(clock):
+    v = classify_call(None, [{"role": "assistant", "text": "Hello"},
+                             {"role": "user", "text": "Okay, please send me the details on WhatsApp"}], "")
+    assert v.outcome is CallOutcome.INTERESTED and v.interest_reason is InterestReason.WANTS_DETAILS
+    wf = make(clock)
+    out = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="Devesh")
+    wf.outreach.approve(out["campaign"].campaign_id, "Director")
+    ravi = sorted(wf.ctx.store.contacts.list(), key=lambda c: c.row_number)[0]
+    wf.outreach.simulate_call(ravi.contact_id, "AI: Hello\nClient: send me the brochure please", "Devesh")
+    assert wf.ctx.store.contacts.get(ravi.contact_id).interest_reason is InterestReason.WANTS_DETAILS
+    assert any("share the details with you" in m.body for m in wf.ctx.store.outbox.list())
+
+
+def test_example_rows_in_a_client_list_are_skipped():
+    res = read_contacts("c.csv", b"Name,Phone\nRavi Kumar (example - delete),9848022334\nAsha,9811111111\n")
+    assert [r["name"] for r in res.rows] == ["Asha"]
+    assert res.skipped == [{"row": 2, "reason": "example row"}]
+
+
+def test_overview_says_practice_mode_without_a_calling_number(clock):
+    s = make(clock).overview()["settings"]
+    assert s["calling_now"] is False and "practice mode" in s["calling_note"]
+
+
+def test_smtp_mailer_logs_in_encrypts_and_reports_failures(monkeypatch):
+    from command_center.workforce import channels as chmod
+    from command_center.workforce.channels import SmtpMailer
+    seen: list = []
+
+    class FakeSmtp:
+        def __init__(self, host, port, timeout=None, context=None):
+            seen.append(("connect", host, port, "ssl" if context else "plain"))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context=None):
+            seen.append(("starttls",))
+
+        def login(self, user, password):
+            if password != "app-pw":
+                raise chmod.smtplib.SMTPAuthenticationError(535, b"bad")
+            seen.append(("login", user))
+
+        def send_message(self, msg):
+            seen.append(("send", msg["From"], msg["To"], msg["Subject"], msg.get_content().strip()))
+
+    monkeypatch.setattr(chmod.smtplib, "SMTP", FakeSmtp)
+    monkeypatch.setattr(chmod.smtplib, "SMTP_SSL", FakeSmtp)
+    ok = SmtpMailer("smtp.example.org", 587, False, "reports@vyuha.org", "app-pw", "Vyuha <reports@vyuha.org>")
+    assert ok.send("asha@x.org", "Daily report", "Please send today's report").ok
+    assert seen == [("connect", "smtp.example.org", 587, "plain"), ("starttls",), ("login", "reports@vyuha.org"),
+                    ("send", "Vyuha <reports@vyuha.org>", "asha@x.org", "Daily report", "Please send today's report")]
+    seen.clear()
+    assert SmtpMailer("smtp.example.org", 465, True, "reports@vyuha.org", "app-pw").send("a@x.org", "s", "b").ok
+    assert seen[0] == ("connect", "smtp.example.org", 465, "ssl") and ("starttls",) not in seen
+    bad = SmtpMailer("smtp.example.org", 587, False, "reports@vyuha.org", "wrong").send("a@x.org", "s", "b")
+    assert not bad.ok and bad.error == "email failed: SMTPAuthenticationError"

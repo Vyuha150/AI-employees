@@ -165,6 +165,8 @@ class WorkforceService:
         contacts = s.contacts.list()
         reports_today = s.reports.list(lambda r: r.report_date == today)
         ok, why = self.outreach.can_call_now(now)
+        if self.ctx.channels.telephony.simulated or not self.ctx.channels.public_base_url:
+            ok, why = False, "practice mode (calling number not connected yet)"
         unresolved = [name for name, ok in (("contacts.director", st.director.configured),
                                             ("contacts.telecaller", st.telecaller.configured),
                                             ("outreach.pitch", "PLACEHOLDER" not in st.outreach.pitch)) if not ok]

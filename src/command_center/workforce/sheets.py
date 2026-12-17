@@ -147,6 +147,9 @@ def read_contacts(filename: str, data: bytes) -> SheetResult:
         if phone is None:
             res.skipped.append({"row": n, "reason": f"invalid phone number {get('phone')!r}"})
             continue
+        if "(example" in str(get("name") or "").lower():
+            res.skipped.append({"row": n, "reason": "example row"})
+            continue
         if phone in seen:
             res.skipped.append({"row": n, "reason": f"duplicate phone number {phone}"})
             continue
