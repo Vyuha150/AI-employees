@@ -136,7 +136,8 @@ def build_deployment(env: Mapping[str, str] | None = None, *, config_dir: Any = 
         raise ConfigurationError("production requires Supabase auth (CC_SUPABASE_URL and a JWT secret or JWKS)")
     api = ApiService(tenants, CommandService(tenants, queue=queue))
     dep = Deployment(cfg, tenants, queue, directory, limiter, api, None, db, providers, env)
-    dep.http = HttpApi(api, verifier, directory, limiter, health=dep.ready, production=prod)
+    dep.http = HttpApi(api, verifier, directory, limiter, health=dep.ready, production=prod,
+                       service_user_id=_service_uid(env))
     return dep
 
 
@@ -145,6 +146,14 @@ SERVICE_PERMISSIONS = ("api:user", "approvals:user", "audit:read", "alerts:write
                        "commands:user", "operations:read", "outputs:review", "performance:read",
                        "recommendations:decide", "runs:cancel", "runs:org", "tasks:write",
                        "workforce:read", "workforce:manage", "workforce:approve")
+
+
+def _service_uid(env: Mapping[str, str]) -> str | None:
+    import uuid as _uuid
+    try:
+        return str(_uuid.UUID(env["CC_SERVICE_USER_ID"])) if env.get("CC_SERVICE_USER_ID") else None
+    except ValueError:
+        return None
 
 
 def ensure_service_member(env: Mapping[str, str], org: str, directory: Any, db: Any) -> None:

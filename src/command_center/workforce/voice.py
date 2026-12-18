@@ -131,7 +131,7 @@ class CallSession:
         from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
         from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
         from pipecat.audio.vad.silero import SileroVADAnalyzer
-        from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
+        from pipecat.frames.frames import EndWorkerFrame, FunctionCallResultProperties, LLMRunFrame
         from pipecat.pipeline.pipeline import Pipeline
         from pipecat.pipeline.worker import PipelineParams, PipelineWorker
         from pipecat.processors.aggregators.llm_context import LLMContext
@@ -157,7 +157,9 @@ class CallSession:
             session_timeout=brief["max_call_seconds"] + 30))
 
         async def end_call(params: Any) -> None:
-            await params.result_callback({"status": "ending"})
+            # run_llm=False: the goodbye was already said; speaking again would repeat it
+            await params.result_callback({"status": "ending"},
+                                         properties=FunctionCallResultProperties(run_llm=False))
             await asyncio.sleep(2.5)                           # let the goodbye finish playing
             await params.llm.push_frame(EndWorkerFrame(reason="assistant ended the call"))
 

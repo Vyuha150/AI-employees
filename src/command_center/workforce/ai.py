@@ -174,6 +174,10 @@ _PRICE = re.compile(r"\b(price|pricing|cost|costs|fee|fees|charges?|how much|rat
 _DEMO = re.compile(r"\b(demo|demonstration|meeting|presentation|show me|visit|come and)\b", re.I)
 _CALLBACK = re.compile(r"\b(call (me )?(back|later|tomorrow)|busy now|in a meeting|later today|after \d|next week)\b", re.I)
 _DETAILS = re.compile(r"\b(send (me |us )?(the )?(details|brochure|information|info)|share (the )?(details|brochure)|whatsapp (me )?(the )?details|mail (me )?(the )?details)\b", re.I)
+_WHEN = re.compile(r"\b(?:(?:tomorrow|today|tonight|next week|this week|(?:on )?(?:monday|tuesday|wednesday|thursday|"
+                   r"friday|saturday|sunday))(?: (?:morning|afternoon|evening|night))?|(?:after|at|around|by) \d{1,2}"
+                   r"(?:[:.]\d{2})? ?(?:am|pm|o'?clock)?|in the (?:morning|afternoon|evening)|(?:this|in an?) "
+                   r"(?:evening|afternoon|hour))\b", re.I)
 _NO = re.compile(r"\b(not interested|no thanks|no thank you|don'?t need|not required|not now|we already have)\b", re.I)
 _DNC = re.compile(r"\b(don'?t call|do not call|stop calling|remove (my|this) number|never call)\b", re.I)
 _WRONG = re.compile(r"\b(wrong number|no such|not (him|her|the person)|you have the wrong)\b", re.I)
@@ -211,8 +215,9 @@ def _rules_call(text: str) -> CallVerdict:
         return CallVerdict(CallOutcome.WRONG_NUMBER, None, f"Wrong number. Client said: \"{snippet}\"", None, "rules")
     for rx, reason in ((_PRICE, InterestReason.PRICE), (_DEMO, InterestReason.DEMO), (_CALLBACK, InterestReason.CALL_BACK)):
         if rx.search(text):
+            when = _WHEN.search(text) if _CALLBACK.search(text) or re.search(r"\bcall\b", text, re.I) else None
             return CallVerdict(CallOutcome.INTERESTED, reason, f"Interested ({reason.value.lower().replace('_', ' ')}). "
-                               f"Client said: \"{snippet}\"", None, "rules")
+                               f"Client said: \"{snippet}\"", when.group(0) if when else None, "rules")
     if _DETAILS.search(text):
         return CallVerdict(CallOutcome.INTERESTED, InterestReason.WANTS_DETAILS,
                            f"Interested (wants details). Client said: \"{snippet}\"", None, "rules")

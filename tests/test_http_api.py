@@ -384,3 +384,23 @@ def test_openapi_and_frontend_docs_are_current():
     assert (root / "docs" / "frontend_api.md").read_text() == frontend_markdown(build_routes())
     for r in build_routes():
         assert r.path in doc["paths"] and r.method.lower() in doc["paths"][r.path]
+
+
+def test_service_account_limits_are_counted_per_acting_person(stack):
+    svc = stack.member(ORG)
+    stack.http.service_user_id = svc
+    limit = stack.ccs[ORG].policy.rate_limits.commands_per_user_per_minute
+    asha = {"x-acting-email": "asha@x.org"}
+    for i in range(limit):
+        ok(stack.call("POST", "/v1/commands", svc, {"requested_agent_id": "cfo", "message": f"m{i}"}, headers=asha), 201)
+    assert stack.call("POST", "/v1/commands", svc, {"requested_agent_id": "cfo", "message": "x"}, headers=asha)[0] == 429
+    # someone else using the Command Center is not locked out by Asha
+    ok(stack.call("POST", "/v1/commands", svc, {"requested_agent_id": "cfo", "message": "y"},
+                  headers={"x-acting-email": "ben@x.org"}), 201)
+    # the header only matters for the service account: an ordinary user cannot dodge the limit with it
+    other = stack.member(ORG)
+    for i in range(limit):
+        ok(stack.call("POST", "/v1/commands", other, {"requested_agent_id": "cfo", "message": f"o{i}"},
+                      headers={"x-acting-email": f"fake{i}@x.org"}), 201)
+    assert stack.call("POST", "/v1/commands", other, {"requested_agent_id": "cfo", "message": "z"},
+                      headers={"x-acting-email": "new@x.org"})[0] == 429

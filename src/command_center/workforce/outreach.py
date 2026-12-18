@@ -418,11 +418,13 @@ How to run the call:
 - First greet them by name, say you are an AI assistant from {st.organization_name}, and ask if it is a good time.
 - Explain the offer briefly and ask whether they would be interested.
 - If they ask about price or fees, want a demo or meeting, or ask to be called back: say a team member will call
-  them, ask for the best time to call, thank them and end the call.
+  them. If they have already said when, repeat that time back to confirm it; otherwise ask for the best time and
+  wait for the answer. Then thank them and end the call.
 - If they are not interested: thank them politely and end the call.
 - If it is a wrong number, or they ask not to be called again: apologise, confirm you will not call again, end the call.
 - Never invent prices, dates, discounts or promises. If you do not know something, say a team member will follow up.
 - Never pressure or argue. Keep the whole call under {max(1, o.max_call_seconds // 60)} minutes.
+- Ask one question at a time and always wait for the answer. Never ask a question and end the call in the same turn.
 - To end the call, say goodbye and then call the end_call function."""
         return {"call_id": call.call_id, "contact_name": c.name, "system_instruction": system,
                 "greeting": f"Greet {c.name} and introduce yourself now.", "max_call_seconds": o.max_call_seconds}
@@ -522,6 +524,7 @@ How to run the call:
   any special conditions, approvals or contracts they expect.
 - Ask short follow-up questions when an answer is vague. Repeat back the key points at the end.
 - Never quote prices, commit to dates or give legal opinions. Say our team will send a proposal.
+- Ask one question at a time and always wait for the answer. Never ask a question and end the call in the same turn.
 - Keep the call under {seconds // 60} minutes. Thank them, say goodbye and then call the end_call function."""
         return {"call_id": call.call_id, "contact_name": c.name, "system_instruction": system,
                 "greeting": f"Greet {c.name} and introduce yourself now.", "max_call_seconds": seconds}

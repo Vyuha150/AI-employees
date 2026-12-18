@@ -476,6 +476,9 @@ class HttpApi:
     health: Any = None                       # callable() -> (ready: bool, checks: dict)
     production: bool = False
     routes: list[Route] = field(default_factory=build_routes)
+    # The Command Center calls as one service account for all its users; limits are counted per person
+    # it acts for (X-Acting-Email / X-Acting-User), so one busy user cannot lock out everyone else.
+    service_user_id: str | None = None
 
     def _principal(self, req: HttpRequest) -> Principal:
         auth = req.headers.get("authorization", "")
@@ -487,12 +490,16 @@ class HttpApi:
         served = set(self.api.tenants.tenants)
         return resolve_principal(identity, self.directory, req.headers.get("x-organization") or None, served)
 
-    def _limits(self, route: Route, principal: Principal) -> None:
+    def _limits(self, route: Route, principal: Principal, req: HttpRequest | None = None) -> None:
         if route.rate == "none":
             return
         cc = self.api.tenants.for_principal(principal)
-        check_limits(self.limiter, cc.policy.rate_limits, route.rate, user=principal.principal_id,
-                     org=principal.organization_id)
+        user = principal.principal_id
+        if req is not None and self.service_user_id and user == self.service_user_id:
+            acting = str(req.headers.get("x-acting-email") or req.headers.get("x-acting-user") or "").strip()
+            if acting:
+                user = f"{user}:{acting.lower()[:200]}"
+        check_limits(self.limiter, cc.policy.rate_limits, route.rate, user=user, org=principal.organization_id)
 
     def match(self, method: str, path: str) -> tuple[Route | None, dict, bool]:
         path_matched = False
@@ -528,7 +535,7 @@ class HttpApi:
                                "method not allowed" if path_matched else "no such route")
             principal = self._principal(req)
             user, org = principal.principal_id, principal.organization_id
-            self._limits(route, principal)
+            self._limits(route, principal, req)
             body: dict = {}
             if route.body is not None:
                 try:

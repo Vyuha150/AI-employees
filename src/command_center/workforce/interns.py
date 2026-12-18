@@ -159,9 +159,13 @@ class InternService:
                       key=lambda t: (t.status not in OPEN_TASK, t.due_date))
 
     # ------------------------------------------------------------------ measurement
-    def metrics(self, employee_id: str, start: date, end: date) -> dict[str, Any]:
+    def metrics(self, employee_id: str, start: date, end: date, *, all_tasks: list[InternTask] | None = None,
+                all_reports: list[DailyReport] | None = None) -> dict[str, Any]:
+        """all_tasks / all_reports: this person's records when the caller already loaded them (team view)."""
         today = self.ctx.today()
-        tasks = [t for t in self.s.tasks.list(lambda t: t.employee_id == employee_id)
+        if all_tasks is None:
+            all_tasks = self.s.tasks.list(lambda t: t.employee_id == employee_id)
+        tasks = [t for t in all_tasks
                  if t.status is not TaskStatus.CANCELLED and (start <= t.due_date <= end
                  or (t.status in OPEN_TASK and (t.due_date < start or t.due_date > end)))]
         done_on_time = done_late = overdue = open_ = 0
@@ -181,8 +185,9 @@ class InternService:
         due = done_on_time + done_late + overdue
         task_rate = (done_on_time + 0.5 * done_late) / due if due else None
 
-        reports = sorted(self.s.reports.list(lambda r: r.employee_id == employee_id and start <= r.report_date <= end),
-                         key=lambda r: r.report_date)
+        if all_reports is None:
+            all_reports = self.s.reports.list(lambda r: r.employee_id == employee_id and start <= r.report_date <= end)
+        reports = sorted((r for r in all_reports if start <= r.report_date <= end), key=lambda r: r.report_date)
         counted = [r for r in reports if r.status is not ReportStatus.EXCUSED
                    and not (r.status is ReportStatus.REQUESTED and r.report_date >= today)]
         on_time = sum(1 for r in counted if r.status is ReportStatus.SUBMITTED)
@@ -234,11 +239,24 @@ class InternService:
         end = self.ctx.today()
         start = end - timedelta(days=days - 1)
         rows = []
-        for e in sorted(self.visible_employees(viewer), key=lambda e: (e.team, e.name)):
-            if not e.active or (team and e.team != team):
-                continue
-            m = self.metrics(e.employee_id, start, end)
-            last = self.latest_review(e.employee_id)
+        people = [e for e in sorted(self.visible_employees(viewer), key=lambda e: (e.team, e.name))
+                  if e.active and not (team and e.team != team)]
+        ids = {e.employee_id for e in people}
+        # one read per table for the whole team instead of three per person
+        tasks: dict[str, list[InternTask]] = {}
+        for t in self.s.tasks.list(lambda t: t.employee_id in ids):
+            tasks.setdefault(t.employee_id, []).append(t)
+        reports: dict[str, list[DailyReport]] = {}
+        for r in self.s.reports.list(lambda r: r.employee_id in ids and start <= r.report_date <= end):
+            reports.setdefault(r.employee_id, []).append(r)
+        latest: dict[str, InternReview] = {}
+        for rv in self.s.reviews.list(lambda r: r.employee_id in ids):
+            if rv.employee_id not in latest or rv.created_at >= latest[rv.employee_id].created_at:
+                latest[rv.employee_id] = rv
+        for e in people:
+            m = self.metrics(e.employee_id, start, end, all_tasks=tasks.get(e.employee_id, []),
+                             all_reports=reports.get(e.employee_id, []))
+            last = latest.get(e.employee_id)
             rows.append({"employee": e, "metrics": m, "latest_review": last})
         return {"period": {"start": start.isoformat(), "end": end.isoformat(), "days": days}, "rows": rows}
 

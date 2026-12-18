@@ -607,3 +607,10 @@ def test_whatsapp_off_sends_nothing_on_whatsapp_and_uses_email(clock):
 def test_whatsapp_is_off_by_default():
     raw = yaml.safe_load(resources.files("command_center").joinpath("resources/config/workforce.yaml").read_text())
     assert parse_settings(raw).whatsapp_enabled is False
+
+
+def test_rules_keep_the_callback_time():
+    v = classify_call(None, [{"role": "user", "text": "What would it cost? Can someone call me tomorrow morning?"}], "")
+    assert v.outcome is CallOutcome.INTERESTED and v.callback_time == "tomorrow morning"
+    assert classify_call(None, [{"role": "user", "text": "busy now, call me after 4 pm"}], "").callback_time == "after 4 pm"
+    assert classify_call(None, [{"role": "user", "text": "what is the price"}], "").callback_time is None
