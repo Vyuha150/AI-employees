@@ -91,6 +91,7 @@ def settings(**contacts):
         **contacts,
     }
     raw["outreach"]["pitch"] = "We run CSR programmes with colleges."
+    raw["whatsapp_enabled"] = True
     return parse_settings(raw)
 
 
@@ -579,3 +580,30 @@ def test_smtp_mailer_logs_in_encrypts_and_reports_failures(monkeypatch):
     assert seen[0] == ("connect", "smtp.example.org", 465, "ssl") and ("starttls",) not in seen
     bad = SmtpMailer("smtp.example.org", 587, False, "reports@vyuha.org", "wrong").send("a@x.org", "s", "b")
     assert not bad.ok and bad.error == "email failed: SMTPAuthenticationError"
+
+
+def _wa_off():
+    s = settings()
+    return replace(s, whatsapp_enabled=False)
+
+
+def test_whatsapp_off_sends_nothing_on_whatsapp_and_uses_email(clock):
+    wf = make(clock, sett=_wa_off())
+    wf.reports.add_employee(name="Asha", team="Sales", phone="9811111111", email="asha@x.org", actor="a")
+    clock.set(17, 35)
+    wf.reports.send_requests()
+    out = wf.ctx.store.outbox.list()
+    assert out and all(m.channel is Channel.EMAIL for m in out)
+    camp = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="Devesh")
+    wf.outreach.approve(camp["campaign"].campaign_id, "Director")
+    ravi = sorted(wf.ctx.store.contacts.list(), key=lambda c: c.row_number)[0]
+    wf.outreach.simulate_call(ravi.contact_id, "AI: Hello\nClient: what is the price?", "Devesh")
+    assert not [m for m in wf.ctx.store.outbox.list() if m.channel is Channel.WHATSAPP]
+    handoff = [m for m in wf.ctx.store.outbox.list() if m.purpose is MessagePurpose.TELECALLER_HANDOFF]
+    assert handoff and handoff[0].channel is Channel.EMAIL and handoff[0].to == "telecaller@example.org"
+    assert wf.overview()["channels"]["whatsapp"] == "off"
+
+
+def test_whatsapp_is_off_by_default():
+    raw = yaml.safe_load(resources.files("command_center").joinpath("resources/config/workforce.yaml").read_text())
+    assert parse_settings(raw).whatsapp_enabled is False

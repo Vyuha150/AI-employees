@@ -40,6 +40,10 @@ reports:
   channels: [WHATSAPP, EMAIL]        # how requests and reminders are sent
   holidays: []                       # ISO dates, e.g. "2026-12-25"
 
+# ------------------------------------------------------------------ WhatsApp
+# Off: nothing is sent or received on WhatsApp; requests, reminders, handoffs and follow-ups go by email.
+whatsapp_enabled: false
+
 # ------------------------------------------------------------------ WhatsApp templates
 # Business-initiated WhatsApp messages must use templates approved by Meta. Map each purpose to the
 # approved template name and the order of its {{1}}, {{2}} ... parameters. A purpose without a

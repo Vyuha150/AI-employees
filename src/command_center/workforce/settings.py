@@ -79,6 +79,7 @@ class WorkforceSettings:
     outreach: OutreachSettings
     reports: ReportSettings
     templates: Mapping[str, Template] = field(default_factory=dict)
+    whatsapp_enabled: bool = False          # off: nothing is sent or received on WhatsApp
     placeholders: tuple[str, ...] = ()
     source: str = "packaged defaults"
 
@@ -190,6 +191,7 @@ def parse_settings(raw: Mapping[str, Any], source: str = "packaged defaults") ->
         organization_name=str(raw.get("organization_name") or ""), timezone=tz,
         language=str(raw.get("language") or "en"), director=_person(contacts.get("director")),
         telecaller=_person(contacts.get("telecaller")), outreach=outreach, reports=reports, templates=templates,
+        whatsapp_enabled=bool(raw.get("whatsapp_enabled", False)),
         placeholders=tuple(raw.get("placeholders") or ()), source=source)
 
 

@@ -138,8 +138,9 @@ class Context:
     def send_whatsapp(self, phone: str | None, purpose: MessagePurpose, values: Mapping[str, Any], body: str, *,
                       agent: str, related: tuple[str, str] | None = None) -> OutboundMessage | None:
         """WhatsApp needs an approved template for business-initiated messages. Without one the
-        message is recorded as SKIPPED (callers then fall back to email)."""
-        if not phone:
+        message is recorded as SKIPPED (callers then fall back to email). With WhatsApp turned off
+        nothing is sent or recorded."""
+        if not phone or not self.settings.whatsapp_enabled:
             return None
         tpl = self.settings.templates.get(purpose.value)
         if tpl is None:
@@ -152,8 +153,10 @@ class Context:
                                    related=related, agent=agent)
 
     def send_whatsapp_text(self, phone: str, purpose: MessagePurpose, body: str, *, agent: str,
-                           related: tuple[str, str] | None = None) -> OutboundMessage:
+                           related: tuple[str, str] | None = None) -> OutboundMessage | None:
         """Free-form reply: only valid within 24 hours of the person's last message to us."""
+        if not self.settings.whatsapp_enabled:
+            return None
         result = self.channels.whatsapp.send_text(phone, body)
         return self._store_message(Channel.WHATSAPP, phone, purpose, body, result, subject=None, template=None,
                                    related=related, agent=agent)
@@ -168,7 +171,7 @@ class Context:
 
     def notify(self, person: Person, purpose: MessagePurpose, subject: str, body: str, values: Mapping[str, Any], *,
                agent: str, related: tuple[str, str] | None = None) -> list[OutboundMessage]:
-        """Reach a person: WhatsApp when a template exists, and email when WhatsApp was not delivered
+        """Reach a person: WhatsApp when it is on and a template exists, and email when WhatsApp was not delivered
         or the person has no phone. Returns every message record created."""
         out: list[OutboundMessage] = []
         wa = self.send_whatsapp(person.phone, purpose, values, body, agent=agent, related=related)

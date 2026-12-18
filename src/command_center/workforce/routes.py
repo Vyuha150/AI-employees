@@ -148,6 +148,8 @@ def _inbound(c: Ctx) -> Any:
     except ValueError:
         raise ApiError(422, "VALIDATION_FAILED", "channel must be WHATSAPP or EMAIL") from None
     sender = str(c.body["sender"]).strip()
+    if channel is Channel.WHATSAPP and not wf.ctx.settings.whatsapp_enabled:
+        raise ApiError(422, "VALIDATION_FAILED", "WhatsApp is turned off")
     if channel is Channel.WHATSAPP:
         from .sheets import normalize_phone
         sender = normalize_phone(sender) or ""

@@ -1,4 +1,4 @@
-"""Client caller: calls clients from an uploaded list, follows up on WhatsApp, hands interested clients
+"""Client caller: calls clients from an uploaded list, follows up (email, or WhatsApp when on), hands interested clients
 to the human telecaller and sends the director a daily summary.
 
 Flow for one contact:
@@ -323,9 +323,17 @@ class OutreachService:
         elif outcome is CallOutcome.INTERESTED and c.interest_reason is InterestReason.WANTS_DETAILS:
             lines[outcome] = "Thank you for your interest. Our team member will share the details with you shortly."
         body = f"Hello {c.name}, this is {st.organization_name}. {lines.get(outcome, lines[CallOutcome.UNCLEAR])}"
-        self.ctx.send_whatsapp(c.phone, MessagePurpose.CLIENT_FOLLOWUP,
-                               {"contact_name": c.name, "organization_name": st.organization_name, "outcome": outcome.value},
-                               body, agent=AGENT_CLIENT, related=("contact", c.contact_id))
+        if st.whatsapp_enabled:
+            self.ctx.send_whatsapp(c.phone, MessagePurpose.CLIENT_FOLLOWUP,
+                                   {"contact_name": c.name, "organization_name": st.organization_name,
+                                    "outcome": outcome.value},
+                                   body, agent=AGENT_CLIENT, related=("contact", c.contact_id))
+        elif c.email:
+            self.ctx.send_email(c.email, MessagePurpose.CLIENT_FOLLOWUP, f"{st.organization_name}: thank you for your time",
+                                body.replace("Reply here", "Reply to this email"), agent=AGENT_CLIENT,
+                                related=("contact", c.contact_id))
+        else:
+            return c                             # no WhatsApp and no email address: nothing to send
         return self.ctx.mutate(self.s.contacts, c.contact_id, lambda x: replace(x, followup_sent=True))
 
     def hand_off(self, contact_id: str) -> Contact:

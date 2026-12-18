@@ -93,6 +93,8 @@ def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | Non
     # ------------------------------------------------------------------ WhatsApp
     @app.get("/webhooks/whatsapp")
     async def wa_verify(request: Request) -> Response:
+        if not wf().ctx.settings.whatsapp_enabled:
+            return Response(status_code=404)
         q = request.query_params
         token = wf().ctx.channels.whatsapp_verify_token
         if token and q.get("hub.mode") == "subscribe" and q.get("hub.verify_token") == token:
@@ -101,6 +103,8 @@ def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | Non
 
     @app.post("/webhooks/whatsapp")
     async def wa_receive(request: Request) -> Response:
+        if not wf().ctx.settings.whatsapp_enabled:
+            return Response(status_code=404)
         secret = wf().ctx.channels.whatsapp_app_secret
         body = await request.body()
         if not secret or not verify_meta_signature(secret, body, request.headers.get("x-hub-signature-256")):

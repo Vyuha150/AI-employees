@@ -253,9 +253,9 @@ class ReportsService:
                   "deadline": f"{self.ctx.settings.reports.deadline:%I:%M %p}", "team": emp.team}
         channels = self.ctx.settings.reports.channels
         related = ("report", rep.report_id)
-        if "WHATSAPP" in channels:
+        if "WHATSAPP" in channels and self.ctx.settings.whatsapp_enabled:
             self.ctx.send_whatsapp(emp.phone, purpose, values, body, agent=AGENT_REPORTS, related=related)
-        if "EMAIL" in channels:
+        if "EMAIL" in channels or not self.ctx.settings.whatsapp_enabled:
             self.ctx.send_email(emp.email, purpose, subject, body + "\n\nJust reply to this email with your report.",
                                 agent=AGENT_REPORTS, related=related)
 

@@ -172,7 +172,7 @@ class WorkforceService:
                                             ("outreach.pitch", "PLACEHOLDER" not in st.outreach.pitch)) if not ok]
         return {
             "agents": list(AGENTS),
-            "channels": self.ctx.channels.status(),
+            "channels": {**self.ctx.channels.status(), **({} if st.whatsapp_enabled else {"whatsapp": "off"})},
             "ai": "gemini" if self.ctx.model is not None else "rules (no Gemini key)",
             "settings": {"source": st.source, "unresolved_placeholders": unresolved,
                          "call_hours": f"{st.outreach.call_start:%H:%M}-{st.outreach.call_end:%H:%M}",
