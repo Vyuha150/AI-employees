@@ -195,6 +195,22 @@ class SmtpMailer(Mailer):
     name = "smtp"
     simulated = False
 
+    def connect(self) -> smtplib.SMTP:
+        """An encrypted, signed-in connection."""
+        if self.secure:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(self.host, self.port, context=ssl.create_default_context(), timeout=20)
+        else:
+            server = smtplib.SMTP(self.host, self.port, timeout=20)
+        try:
+            if not self.secure:
+                server.starttls(context=ssl.create_default_context())
+            if self.user:
+                server.login(self.user, self.password or "")
+        except Exception:
+            server.close()
+            raise
+        return server
+
     def send(self, to: str, subject: str, body: str) -> SendResult:
         msg = EmailMessage()
         msg["From"] = self.sender or self.user or "no-reply@localhost"
@@ -202,14 +218,7 @@ class SmtpMailer(Mailer):
         msg["Subject"] = subject
         msg.set_content(body)
         try:
-            if self.secure:
-                server = smtplib.SMTP_SSL(self.host, self.port, context=ssl.create_default_context(), timeout=20)
-            else:
-                server = smtplib.SMTP(self.host, self.port, timeout=20)
-                server.starttls(context=ssl.create_default_context())
-            with server:
-                if self.user:
-                    server.login(self.user, self.password or "")
+            with self.connect() as server:
                 server.send_message(msg)
         except Exception as exc:
             return SendResult(False, error=f"email failed: {type(exc).__name__}")
@@ -301,6 +310,11 @@ class Channels:
                 "public_base_url": bool(self.public_base_url)}
 
 
+def live_model(env: Mapping[str, str]) -> str:
+    """The speech model the phone bot uses."""
+    return env.get("GEMINI_LIVE_MODEL") or "models/gemini-3.8-live"
+
+
 def channels_from_env(env: Mapping[str, str]) -> Channels:
     import secrets as _secrets
     tel: Telephony = Telephony()
@@ -312,8 +326,9 @@ def channels_from_env(env: Mapping[str, str]) -> Channels:
                           env.get("WHATSAPP_API_VERSION") or "v23.0")
     mail: Mailer = Mailer()
     if env.get("SMTP_HOST"):
-        mail = SmtpMailer(env["SMTP_HOST"], int(env.get("SMTP_PORT") or 587),
-                          str(env.get("SMTP_SECURE", "")).lower() in ("1", "true", "yes"),
+        port = int(env.get("SMTP_PORT") or 587)          # 465 is encrypted from the start, whatever the flag says
+        mail = SmtpMailer(env["SMTP_HOST"], port,
+                          port == 465 or str(env.get("SMTP_SECURE", "")).lower() in ("1", "true", "yes"),
                           env.get("SMTP_USER") or None, env.get("SMTP_PASS") or None,
                           env.get("SMTP_FROM") or env.get("SMTP_USER") or None)
     inbox = None

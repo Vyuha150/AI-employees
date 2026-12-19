@@ -22,14 +22,44 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
+from contextlib import asynccontextmanager
 from typing import Any, Callable
 from xml.sax.saxutils import escape
 
-from .channels import parse_whatsapp_webhook, verify_meta_signature, verify_signed
+from .channels import live_model, parse_whatsapp_webhook, verify_meta_signature, verify_signed
 from .models import Channel
 
 log = logging.getLogger("command_center.workforce.voice")
+
+
+SILENCE_SECONDS = 8.0                                  # quiet after the assistant has finished speaking
+SILENCE_PROMPTS = (                                    # what the model is told each time; then the call is ended
+    "(The client has been silent. In one short sentence, ask whether they can hear you.)",
+    "(The client is still silent. Say you will try again another time, say goodbye, and call end_call.)",
+)
+
+
+def prewarm() -> None:
+    """Load the speech libraries and the voice-detection model once, before the first call. They take
+    seconds to import; left to the first call, the client hears silence after picking up."""
+    started = time.monotonic()
+    try:
+        from pipecat.audio.turn.smart_turn import local_smart_turn_v3  # noqa: F401
+        from pipecat.audio.vad.silero import SileroVADAnalyzer
+        from pipecat.pipeline import pipeline, worker  # noqa: F401
+        from pipecat.processors.aggregators import llm_response_universal  # noqa: F401
+        from pipecat.runner import utils  # noqa: F401
+        from pipecat.serializers import plivo  # noqa: F401
+        from pipecat.services.google.gemini_live import llm  # noqa: F401
+        from pipecat.transports.websocket import fastapi  # noqa: F401
+        from pipecat.workers import runner  # noqa: F401
+        SileroVADAnalyzer()
+    except Exception:                                  # calls still work, the first one is just slower
+        log.warning("voice libraries could not be loaded ahead of the first call", exc_info=True)
+        return
+    log.info("voice libraries ready", extra={"seconds": round(time.monotonic() - started, 1)})
 
 
 def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | None = None) -> Any:
@@ -37,7 +67,14 @@ def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | Non
     from fastapi.responses import PlainTextResponse, Response
 
     env = dict(os.environ if env is None else env)
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_app: Any) -> Any:
+        _app.state.prewarm = threading.Thread(target=prewarm, name="voice-prewarm", daemon=True)
+        _app.state.prewarm.start()                     # in the background: the API is up at once
+        yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     def wf() -> Any:
         w = get_workforce()
@@ -123,6 +160,36 @@ def create_voice_app(get_workforce: Callable[[], Any], env: dict[str, str] | Non
     return app
 
 
+def _after_goodbye_filter() -> Any:
+    """Sits after the model. Once the call is ending, anything said after the goodbye is dropped: the model
+    otherwise adds lines such as "The call has now ended". If it had not spoken yet, the goodbye still goes out."""
+    from pipecat.frames.frames import InputTextRawFrame, InterruptionFrame, TTSAudioRawFrame, TTSTextFrame
+    from pipecat.processors.frame_processor import FrameProcessor
+
+    class AfterGoodbyeFilter(FrameProcessor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.spoke = False                         # the assistant has spoken since the client last did
+            self.muted = False
+
+        def call_is_ending(self) -> None:
+            self.muted = self.spoke
+
+        async def process_frame(self, frame: Any, direction: Any) -> None:
+            await super().process_frame(frame, direction)
+            if isinstance(frame, InterruptionFrame):
+                self.spoke = False
+            elif isinstance(frame, InputTextRawFrame):
+                return                                 # our own note to the model, not something that was said
+            elif isinstance(frame, (TTSAudioRawFrame, TTSTextFrame)):
+                if self.muted:
+                    return
+                self.spoke = True
+            await self.push_frame(frame, direction)
+
+    return AfterGoodbyeFilter()
+
+
 class CallSession:
     """Everything one phone conversation needs, built before any audio flows (and testable without a call)."""
 
@@ -131,7 +198,12 @@ class CallSession:
         from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
         from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
         from pipecat.audio.vad.silero import SileroVADAnalyzer
-        from pipecat.frames.frames import EndWorkerFrame, FunctionCallResultProperties, LLMRunFrame
+        from pipecat.frames.frames import (
+            EndWorkerFrame,
+            FunctionCallResultProperties,
+            InputTextRawFrame,
+            LLMRunFrame,
+        )
         from pipecat.pipeline.pipeline import Pipeline
         from pipecat.pipeline.worker import PipelineParams, PipelineWorker
         from pipecat.processors.aggregators.llm_context import LLMContext
@@ -156,7 +228,11 @@ class CallSession:
             audio_in_enabled=True, audio_out_enabled=True, add_wav_header=False, serializer=serializer,
             session_timeout=brief["max_call_seconds"] + 30))
 
+        self.after_goodbye = _after_goodbye_filter()
+        self.quiet_times = 0
+
         async def end_call(params: Any) -> None:
+            self.after_goodbye.call_is_ending()
             # run_llm=False: the goodbye was already said; speaking again would repeat it
             await params.result_callback({"status": "ending"},
                                          properties=FunctionCallResultProperties(run_llm=False))
@@ -169,21 +245,31 @@ class CallSession:
         self.llm = GeminiLiveLLMService(
             api_key=env.get("GEMINI_API_KEY", ""), tools=self.tools,
             settings=GeminiLiveLLMService.Settings(
-                model=env.get("GEMINI_LIVE_MODEL") or "models/gemini-3.8-live",
+                model=live_model(env),
                 voice=env.get("GEMINI_LIVE_VOICE") or "Aoede",
                 system_instruction=brief["system_instruction"]))
         self.context = LLMContext()
         self.user_agg, self.assistant_agg = LLMContextAggregatorPair(
-            self.context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
-        self.pipeline = Pipeline([self.transport.input(), self.user_agg, self.llm, self.transport.output(),
-                                  self.assistant_agg])
+            self.context, user_params=LLMUserAggregatorParams(
+                vad_analyzer=SileroVADAnalyzer(), user_idle_timeout=SILENCE_SECONDS))
+        self.pipeline = Pipeline([self.transport.input(), self.user_agg, self.llm, self.after_goodbye,
+                                  self.transport.output(), self.assistant_agg])
         self.worker = PipelineWorker(self.pipeline, params=PipelineParams(
             audio_in_sample_rate=8000, audio_out_sample_rate=8000, enable_usage_metrics=True))
         self.runner = WorkerRunner(handle_sigint=False)
 
         @self.user_agg.event_handler("on_user_turn_message_added")
         async def _user(aggregator: Any, message: Any) -> None:
+            self.quiet_times = 0
             self.add_turn("client", message)
+
+        @self.user_agg.event_handler("on_user_turn_idle")
+        async def _quiet(aggregator: Any) -> None:
+            self.quiet_times += 1
+            if self.quiet_times > len(SILENCE_PROMPTS):
+                await self.worker.queue_frames([EndWorkerFrame(reason="the client stayed silent")])
+                return
+            await self.worker.queue_frames([InputTextRawFrame(text=SILENCE_PROMPTS[self.quiet_times - 1])])
 
         @self.assistant_agg.event_handler("on_assistant_turn_stopped")
         async def _assistant(aggregator: Any, message: Any) -> None:

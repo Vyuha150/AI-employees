@@ -558,6 +558,9 @@ def test_smtp_mailer_logs_in_encrypts_and_reports_failures(monkeypatch):
         def __exit__(self, *a):
             return False
 
+        def close(self):
+            seen.append(("close",))
+
         def starttls(self, context=None):
             seen.append(("starttls",))
 
@@ -614,3 +617,41 @@ def test_rules_keep_the_callback_time():
     assert v.outcome is CallOutcome.INTERESTED and v.callback_time == "tomorrow morning"
     assert classify_call(None, [{"role": "user", "text": "busy now, call me after 4 pm"}], "").callback_time == "after 4 pm"
     assert classify_call(None, [{"role": "user", "text": "what is the price"}], "").callback_time is None
+
+
+def test_nothing_is_said_after_the_goodbye():
+    pytest.importorskip("pipecat")
+    import asyncio
+
+    from pipecat.frames.frames import InputTextRawFrame, InterruptionFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from command_center.workforce.voice import _after_goodbye_filter
+
+    async def run() -> list[str]:
+        f, out = _after_goodbye_filter(), []
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(type(frame).__name__)
+        f.push_frame = push
+
+        async def nothing():                               # no pipeline is running here
+            return None
+        f._start_interruption = nothing
+        audio = TTSAudioRawFrame(audio=b"\0\0", sample_rate=24000, num_channels=1)
+        for step in (audio, InputTextRawFrame(text="(note to the model)"), InterruptionFrame()):
+            await f.process_frame(step, FrameDirection.DOWNSTREAM)
+        f.call_is_ending()                                # asked to end before saying goodbye
+        await f.process_frame(audio, FrameDirection.DOWNSTREAM)
+        f.call_is_ending()
+        await f.process_frame(audio, FrameDirection.DOWNSTREAM)
+        return out
+    assert asyncio.run(run()) == ["TTSAudioRawFrame", "InterruptionFrame", "TTSAudioRawFrame"]
+
+
+def test_call_brief_follows_the_clients_language(clock):
+    wf = make(clock, tel=FakeTelephony())
+    camp = wf.outreach.create_campaign(name="Dec", pitch="", filename="c.xlsx", data=CLIENTS, actor="a")["campaign"]
+    wf.outreach.approve(camp.campaign_id, "Director")
+    brief = wf.outreach.call_brief(wf.outreach.dial_due()["call_ids"][0])["system_instruction"]
+    assert "Telugu" in brief and "Introduce yourself only once" in brief

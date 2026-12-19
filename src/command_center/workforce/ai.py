@@ -162,6 +162,8 @@ Rules:
 - UNCLEAR: the call ended without a clear answer (dropped, very short, only greetings).
 - summary: one or two plain sentences a human telecaller can act on. Never invent details.
 - callback_time: the time the client asked to be called back, in their words, else null.
+- The call may be in Telugu, Hindi or another language. Always write summary and callback_time in English,
+  and mention in the summary which language the client spoke if it was not English.
 Answer with JSON only."""
 
 

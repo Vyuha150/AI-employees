@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .config import SUPPORTED_ENV_OVERRIDES, validate_config
@@ -33,6 +34,13 @@ def _readiness(args: argparse.Namespace) -> int:
     rep = readiness(args.config_dir, args.env)
     print(rep.render())
     return {Readiness.READY: 0, Readiness.DEGRADED: 1, Readiness.NOT_READY: 2}[rep.status]
+
+
+def _golive(args: argparse.Namespace) -> int:
+    from .workforce.golive import exit_code, render, run_checks
+    items = run_checks(os.environ, args.config_dir)
+    print(render(items))
+    return exit_code(items)
 
 
 def _connectors_status(args: argparse.Namespace) -> int:
@@ -127,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     rd.add_argument("--config-dir", default=None)
     rd.add_argument("--env", default=None)
     rd.set_defaults(func=_readiness)
+
+    gl = sub.add_parser("golive", help="sign in to Plivo, email, Meta and Gemini with the server's keys and say what "
+                                       "is missing or wrong (sends nothing)")
+    gl.add_argument("--config-dir", default=None)
+    gl.set_defaults(func=_golive)
 
     con = sub.add_parser("connectors", help="connector view diagnostics")
     con_sub = con.add_subparsers(dest="connectors_command", required=True)

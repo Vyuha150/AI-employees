@@ -76,7 +76,16 @@ One new site file per subdomain proxying to the local port, then `certbot --ngin
 - [ ] Try one product study and one client review; print both
 - [ ] Without Plivo keys calls stay simulated; add the keys and restart AI Employees to go live
 
-## 7. Smoke test after each deploy
+## 7. After adding any key (Plivo, email, Meta)
+
+```bash
+/opt/ai-employees/run.sh golive
+```
+
+It signs in to each service and lists what works, what is still to do and what was refused. It places no
+call and sends no email. Restart both `ai-employees` processes once it looks right.
+
+## 8. Smoke test after each deploy
 
 - `/health/ready` on AI Employees; sign in on the website
 - Intern Progress loads; My Work loads for an intern account
