@@ -19,8 +19,8 @@ from ..errors import ValidationFailedError
 from ..http_api import OPT_STR, STR, ApiError, Ctx, Route, _paged, obj
 from .documents import (PROFILE_FIELDS, get_profile, intake_document, intern_summary_document, intern_summary_xlsx,
                         product_document, update_profile)
-from . import letters
-from .models import IntakeSource, IntakeStatus, LetterKind, StudyStatus
+from . import business_docs, letters
+from .models import IntakeSource, IntakeStatus, StudyStatus
 from .routes import _actor, _rows, _wf
 from .service import to_plain
 
@@ -288,21 +288,34 @@ def _test_email(c: Ctx) -> Any:
 def _letters_wf(c: Ctx) -> Any:
     wf = _wf(c, "workforce:manage")
     if _viewer(c)["role"] not in ("founder", "executive"):
-        raise ApiError(403, "FORBIDDEN", "Only the founder and executives can issue letters and certificates")
+        raise ApiError(403, "FORBIDDEN", "Only the founder and executives can issue company documents")
     return wf
+
+
+def _kind(c: Ctx, allowed: tuple) -> Any:
+    for k in allowed:
+        if k.value == c.body["kind"]:
+            return k
+    raise ApiError(422, "VALIDATION_FAILED", f"kind must be one of {', '.join(k.value for k in allowed)}")
 
 
 def _letter_create(c: Ctx) -> Any:
     wf = _letters_wf(c)
     body = {k: v for k, v in c.body.items() if k not in ("employee_id", "kind", "preview")}
-    try:
-        kind = LetterKind(c.body["kind"])
-    except ValueError:
-        raise ApiError(422, "VALIDATION_FAILED", "kind must be OFFER_LETTER or CERTIFICATE") from None
+    kind = _kind(c, letters.INTERN_KINDS)
     if c.body.get("preview"):
         return {"html": letters.preview(wf.ctx, c.body["employee_id"], kind, body)}
     doc = letters.issue(wf.ctx, c.body["employee_id"], kind, body, _actor(c))
     return {**to_plain(doc), "html": letters.render(wf.ctx, doc)}
+
+
+def _document_create(c: Ctx) -> Any:
+    wf = _letters_wf(c)
+    kind = _kind(c, business_docs.KINDS)
+    if c.body.get("preview"):
+        return {"html": business_docs.preview(wf.ctx, kind, c.body)}
+    doc = business_docs.issue(wf.ctx, kind, c.body, _actor(c))
+    return {**to_plain(doc), "html": business_docs.render(wf.ctx, doc)}
 
 
 def build_studio_routes() -> list[Route]:
@@ -378,18 +391,27 @@ def build_studio_routes() -> list[Route]:
         # offer letters and certificates
         R("GET", "/v1/workforce/letters/of/{employee_id}",
           lambda c: to_plain(letters.listing(_letters_wf(c).ctx, c.params["employee_id"])),
-          "Offer letters and certificates of one intern", W),
+          "Offer letters, stipend letters and certificates of one intern", W),
         R("POST", "/v1/workforce/letters", _letter_create,
-          "Issue an offer letter or internship certificate, or preview it as a draft", W,
-          body=obj({"employee_id": STR, "kind": {"type": "string", "enum": [k.value for k in LetterKind]}},
+          "Issue an offer letter, stipend letter or internship certificate, or preview it as a draft", W,
+          body=obj({"employee_id": STR, "kind": {"type": "string", "enum": [k.value for k in letters.INTERN_KINDS]}},
                    {"preview": {"type": "boolean"},
                     **{k: OPT_STR for k in (*letters.TEXT_FIELDS, *letters.DATE_FIELDS)}})),
         R("GET", "/v1/workforce/letters/{document_id}/document",
-          lambda c: {"html": letters.render(_letters_wf(c).ctx, _wf(c).ctx.store.letters.get(c.params["document_id"]))},
-          "Print an issued letter again (HTML)", W),
+          lambda c: {"html": business_docs.render(_letters_wf(c).ctx, _wf(c).ctx.store.letters.get(c.params["document_id"]))},
+          "Print any issued document again (HTML)", W),
         R("POST", "/v1/workforce/letters/{document_id}/cancel",
           lambda c: to_plain(letters.cancel(_letters_wf(c).ctx, c.params["document_id"], _actor(c))),
-          "Cancel an issued letter; its number is not used again", W, body=obj()),
+          "Cancel any issued document; its number is not used again", W, body=obj()),
+        # NDAs, quotations, invoices and MoUs (printed and cancelled through the letters routes above)
+        R("GET", "/v1/workforce/documents", lambda c: to_plain(business_docs.listing(_letters_wf(c).ctx)),
+          "Issued NDAs, quotations, invoices and MoUs, with the standard terms", W),
+        R("POST", "/v1/workforce/documents", _document_create,
+          "Issue an NDA, quotation, invoice or MoU, or preview it as a draft", W,
+          body=obj({"kind": {"type": "string", "enum": [k.value for k in business_docs.KINDS]}},
+                   {"preview": {"type": "boolean"}, "mutual": {"type": "boolean"},
+                    "items": {"type": "array", "items": {"type": "object"}}, "gst_percent": OPT_STR, "gst_type": OPT_STR,
+                    **{k: OPT_STR for k in (*business_docs.TEXT_FIELDS, *business_docs.DATE_FIELDS)}})),
         # letterhead
         R("GET", "/v1/workforce/letterhead", lambda c: to_plain(get_profile(_wf(c).ctx)),
           "Company details printed on documents", W),

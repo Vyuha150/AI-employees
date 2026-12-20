@@ -38,11 +38,28 @@ def test_offer_letter_is_numbered_stored_and_escaped(wf, asha):
     assert doc.number.endswith(f"/OL/{wf.ctx.today().year}/001")
     html = letters.render(wf.ctx, doc)
     for text in ("Asha &lt;b&gt;R", "Web developer intern", "Unpaid", "not an offer of employment", doc.number,
-                 "Accepted by the intern", "Authorised Signatory", 'class="art-top"'):
+                 "Accepted by the intern", "Founder &amp; Director", 'class="art-top"'):
         assert text in html
     assert "<b>R" not in html and "DRAFT" not in html
     update_profile(wf.ctx, {"signatory_name": "A. Director", "signatory_title": "Director"}, "boss")
     assert "A. Director" in letters.render(wf.ctx, doc)
+
+
+def test_stipend_letter_follows_the_company_wording(wf, asha):
+    body = {"amount": "5,000", "duties": "Build <i>apps</i>.\nTest them.", "papers": "Offer Letter and NDA"}
+    doc = letters.issue(wf.ctx, asha.employee_id, LetterKind.STIPEND_LETTER, body, "boss")
+    html = letters.render(wf.ctx, doc)
+    assert "/SL/" in doc.number
+    for text in ("₹5,000/- (Rupees Five Thousand Only)", "Email: asha@x.in", "Build &lt;i&gt;apps", "<p>Test them.</p>",
+                 "As your Offer Letter and NDA have already been shared", "Candidate Acceptance",
+                 "outlined in your Offer Letter"):
+        assert text in html
+    html = letters.preview(wf.ctx, asha.employee_id, LetterKind.STIPEND_LETTER, {"amount": "7500.50"})
+    assert "₹7,500.50/- (Rupees Seven Thousand Five Hundred and Fifty Paise Only)" in html
+    assert "already been shared" not in html and "Offer Letter" not in html
+    for amount in ("", "0", "free", "-5"):
+        with pytest.raises(ValidationFailedError):
+            letters.preview(wf.ctx, asha.employee_id, LetterKind.STIPEND_LETTER, {"amount": amount})
 
 
 def test_certificate_only_after_the_internship_ends(wf, asha):

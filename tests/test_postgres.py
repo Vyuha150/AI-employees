@@ -54,7 +54,8 @@ def db(dsn):
     d = Database(dsn)
     assert apply_migrations(d) == ["0001_core.sql", "0002_operations.sql", "0003_api.sql", "0004_workforce.sql",
                                   "0005_workforce_studio.sql", "0006_workforce_ads.sql",
-                                  "0007_workforce_letters.sql"]
+                                  "0007_workforce_letters.sql",
+                                  "0008_workforce_business_documents.sql"]
     assert apply_migrations(d) == []                    # idempotent
     yield d
     d.close()
@@ -334,7 +335,7 @@ def test_service_account_membership_in_postgres(db):
 def test_letters_persist_and_numbers_cannot_repeat(db):
     from dataclasses import replace
 
-    from command_center.workforce import letters
+    from command_center.workforce import business_docs, letters
     from command_center.workforce.models import LetterKind
     from command_center.workforce.service import WorkforceService
     from command_center.workforce.base import Context
@@ -353,5 +354,9 @@ def test_letters_persist_and_numbers_cannot_repeat(db):
     assert "Asha" in letters.render(ctx, back)
     with pytest.raises(Exception):                     # the database is the last guard
         ctx.store.letters.add(replace(doc, document_id=str(uuid.uuid4())))
+    quote = business_docs.issue(ctx, LetterKind.QUOTATION, {
+        "party_name": "GVS", "items": [{"description": "App", "quantity": "2", "rate": "1500.50"}]}, "boss")
+    back = ctx.store.letters.get(quote.document_id)                 # no intern, nested items survive the database
+    assert back.employee_id is None and "3,001.00" in business_docs.render(ctx, back)
     assert letters.cancel(ctx, doc.document_id, "boss").cancelled
     assert letters.issue(ctx, e.employee_id, LetterKind.CERTIFICATE, body, "boss").number.endswith("/002")

@@ -2189,7 +2189,7 @@ Request body:
 
 #### `GET /v1/workforce/letters/of/{employee_id}`
 
-Offer letters and certificates of one intern
+Offer letters, stipend letters and certificates of one intern
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2197,7 +2197,7 @@ Offer letters and certificates of one intern
 
 #### `POST /v1/workforce/letters`
 
-Issue an offer letter or internship certificate, or preview it as a draft
+Issue an offer letter, stipend letter or internship certificate, or preview it as a draft
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2215,7 +2215,25 @@ Request body:
         "null"
       ]
     },
+    "amount": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "designation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duties": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
       "type": [
         "string",
         "null"
@@ -2246,6 +2264,7 @@ Request body:
     "kind": {
       "enum": [
         "OFFER_LETTER",
+        "STIPEND_LETTER",
         "CERTIFICATE"
       ],
       "type": "string"
@@ -2257,6 +2276,18 @@ Request body:
       ]
     },
     "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "papers": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phone": {
       "type": [
         "string",
         "null"
@@ -2312,7 +2343,7 @@ Request body:
 
 #### `GET /v1/workforce/letters/{document_id}/document`
 
-Print an issued letter again (HTML)
+Print any issued document again (HTML)
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2320,7 +2351,7 @@ Print an issued letter again (HTML)
 
 #### `POST /v1/workforce/letters/{document_id}/cancel`
 
-Cancel an issued letter; its number is not used again
+Cancel any issued document; its number is not used again
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2333,6 +2364,195 @@ Request body:
   "additionalProperties": false,
   "properties": {},
   "required": [],
+  "type": "object"
+}
+```
+
+#### `GET /v1/workforce/documents`
+
+Issued NDAs, quotations, invoices and MoUs, with the standard terms
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/workforce/documents`
+
+Issue an NDA, quotation, invoice or MoU, or preview it as a draft
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "contact_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "contact_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "due_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "end_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gst_percent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gst_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "issued_on": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "items": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "jurisdiction": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "NDA",
+        "QUOTATION",
+        "INVOICE",
+        "MOU"
+      ],
+      "type": "string"
+    },
+    "money": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mutual": {
+      "type": "boolean"
+    },
+    "our_part": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "party_address": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "party_gstin": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "party_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "payment_details": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "place_of_supply": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "preview": {
+      "type": "boolean"
+    },
+    "purpose": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reference": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "subject": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "terms": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "their_part": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "valid_until": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "kind"
+  ],
   "type": "object"
 }
 ```

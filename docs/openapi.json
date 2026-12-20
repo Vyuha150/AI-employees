@@ -11842,6 +11842,373 @@
         ]
       }
     },
+    "/v1/workforce/documents": {
+      "get": {
+        "operationId": "get_v1_workforce_documents",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not a member, or missing permission/role"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not found (including other organizations' records)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "State conflict or payload mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Validation failed (including client-supplied organization/role/permission fields)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Rate limited or budget exceeded (see Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal error (no details exposed)"
+          }
+        },
+        "security": [
+          {
+            "supabaseJwt": []
+          }
+        ],
+        "summary": "Issued NDAs, quotations, invoices and MoUs, with the standard terms",
+        "tags": [
+          "workforce"
+        ]
+      },
+      "post": {
+        "operationId": "post_v1_workforce_documents",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "contact_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "contact_title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "due_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "duration": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "end_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "gst_percent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "gst_type": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "issued_on": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "items": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "jurisdiction": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "NDA",
+                      "QUOTATION",
+                      "INVOICE",
+                      "MOU"
+                    ],
+                    "type": "string"
+                  },
+                  "money": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "mutual": {
+                    "type": "boolean"
+                  },
+                  "our_part": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "party_address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "party_gstin": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "party_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "payment_details": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "place_of_supply": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "preview": {
+                    "type": "boolean"
+                  },
+                  "purpose": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reference": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "subject": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "terms": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "their_part": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "valid_until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not a member, or missing permission/role"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not found (including other organizations' records)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "State conflict or payload mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Validation failed (including client-supplied organization/role/permission fields)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Rate limited or budget exceeded (see Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal error (no details exposed)"
+          }
+        },
+        "security": [
+          {
+            "supabaseJwt": []
+          }
+        ],
+        "summary": "Issue an NDA, quotation, invoice or MoU, or preview it as a draft",
+        "tags": [
+          "workforce"
+        ]
+      }
+    },
     "/v1/workforce/letterhead": {
       "get": {
         "operationId": "get_v1_workforce_letterhead",
@@ -12136,7 +12503,25 @@
                       "null"
                     ]
                   },
+                  "amount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "designation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "duties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "email": {
                     "type": [
                       "string",
                       "null"
@@ -12167,6 +12552,7 @@
                   "kind": {
                     "enum": [
                       "OFFER_LETTER",
+                      "STIPEND_LETTER",
                       "CERTIFICATE"
                     ],
                     "type": "string"
@@ -12178,6 +12564,18 @@
                     ]
                   },
                   "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "papers": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "phone": {
                     "type": [
                       "string",
                       "null"
@@ -12320,7 +12718,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Issue an offer letter or internship certificate, or preview it as a draft",
+        "summary": "Issue an offer letter, stipend letter or internship certificate, or preview it as a draft",
         "tags": [
           "workforce"
         ]
@@ -12426,7 +12824,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Offer letters and certificates of one intern",
+        "summary": "Offer letters, stipend letters and certificates of one intern",
         "tags": [
           "workforce"
         ]
@@ -12545,7 +12943,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Cancel an issued letter; its number is not used again",
+        "summary": "Cancel any issued document; its number is not used again",
         "tags": [
           "workforce"
         ]
@@ -12651,7 +13049,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Print an issued letter again (HTML)",
+        "summary": "Print any issued document again (HTML)",
         "tags": [
           "workforce"
         ]

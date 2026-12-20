@@ -367,6 +367,17 @@ def test_studio_routes(clock):
     assert s == 200 and "Internship Offer Letter" in body["data"]["html"]
     s, body, _ = st.call("POST", f"/v1/workforce/letters/{lid}/cancel", user, {}, headers=founder)
     assert s == 200 and body["data"]["cancelled"] is True
+    quote = {"kind": "QUOTATION", "party_name": "GVS", "items": [{"description": "App", "quantity": "1", "rate": "500"}]}
+    s, body, _ = st.call("POST", "/v1/workforce/documents", user, quote, headers=intern)
+    assert s == 403
+    s, body, _ = st.call("POST", "/v1/workforce/documents", user, {**quote, "kind": "OFFER_LETTER"}, headers=founder)
+    assert s == 422
+    s, body, _ = st.call("POST", "/v1/workforce/documents", user, quote, headers=founder)
+    assert s == 200 and "/QT/" in body["data"]["number"], body
+    s, html, _ = st.call("GET", f"/v1/workforce/letters/{body['data']['document_id']}/document", user, headers=founder)
+    assert s == 200 and "Rupees Five Hundred Only" in html["data"]["html"]
+    s, body, _ = st.call("GET", "/v1/workforce/documents", user, headers=founder)
+    assert [i["total"] for i in body["data"]["items"]] == ["500.00"] and body["data"]["default_terms"]["NDA"]
     s, body, _ = st.call("PUT", "/v1/workforce/letterhead", user, {"legal_name": "Vyuha"}, headers=founder)
     assert s == 200 and body["data"]["legal_name"] == "Vyuha"
     s, body, _ = st.call("GET", f"/v1/legal/intakes/{iid}/document", user)

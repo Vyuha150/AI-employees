@@ -1,4 +1,4 @@
-"""Offer letters and internship certificates on the company letterhead.
+"""Offer letters, stipend letters and internship certificates on the company letterhead.
 
 Each issued document gets a number (VIF/OL/2026/001, VIF/IC/2026/001) and is stored exactly as issued, so
 it can be printed again or checked later. A mistake is cancelled, never edited: the number stays used.
@@ -11,6 +11,7 @@ import re
 import threading
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from typing import Any, Mapping
 
 from ..audit import EventType
@@ -19,16 +20,22 @@ from ..errors import InvalidTransitionError, ValidationFailedError
 from .base import Context
 from .documents import _e, _page, get_profile
 from .models import Employee, IssuedDocument, LetterKind
+from .money import in_words, inr, number
 
-CODE = {LetterKind.OFFER_LETTER: "OL", LetterKind.CERTIFICATE: "IC"}
-TITLE = {LetterKind.OFFER_LETTER: "Internship Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship"}
+CODE = {LetterKind.OFFER_LETTER: "OL", LetterKind.CERTIFICATE: "IC", LetterKind.STIPEND_LETTER: "SL",
+        LetterKind.NDA: "NDA", LetterKind.QUOTATION: "QT", LetterKind.INVOICE: "IN", LetterKind.MOU: "MOU"}
+INTERN_KINDS = (LetterKind.OFFER_LETTER, LetterKind.STIPEND_LETTER, LetterKind.CERTIFICATE)
+TITLE = {LetterKind.OFFER_LETTER: "Internship Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship",
+         LetterKind.STIPEND_LETTER: "Stipend and Acceptance Letter"}
 TEXT_FIELDS = {"name": 120, "designation": 120, "team": 120, "stipend": 200, "location": 200, "hours": 200,
-               "reporting_to": 120, "terms": 4000, "work": 600}
+               "reporting_to": 120, "terms": 4000, "work": 600,
+               "amount": 20, "email": 200, "phone": 40, "duties": 3000, "papers": 200}
 DATE_FIELDS = ("issued_on", "start_date", "end_date", "accept_by")
 REQUIRED = {
     LetterKind.OFFER_LETTER: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date",
                               "stipend": "stipend (write Unpaid if there is none)", "terms": "terms"},
     LetterKind.CERTIFICATE: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date"},
+    LetterKind.STIPEND_LETTER: {"name": "name", "designation": "role", "amount": "monthly stipend"},
 }
 DEFAULT_TERMS = """\
 This is an internship for learning and training. It is not an offer of employment.
@@ -51,6 +58,8 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
     out: dict[str, str] = {}
     start = {"name": e.name, "designation": e.role, "team": e.team, "start_date": e.start_date, "end_date": e.end_date,
              "issued_on": ctx.today(), "terms": DEFAULT_TERMS if kind is LetterKind.OFFER_LETTER else None}
+    if kind is LetterKind.STIPEND_LETTER:
+        start |= {"email": e.email, "phone": e.phone}
     for key, limit in TEXT_FIELDS.items():
         raw = body[key] if body.get(key) is not None else start.get(key)
         text = str(raw or "").strip()
@@ -67,9 +76,14 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
         except ValueError:
             errors.append(f"{key}: use YYYY-MM-DD")
     errors += [f"{label} is required" for key, label in REQUIRED[kind].items() if not out.get(key)]
+    if kind is LetterKind.STIPEND_LETTER and out.get("amount"):
+        amount = number(out["amount"], "monthly stipend", errors, top=Decimal(10_000_000), places=2)
+        if not amount and not errors:
+            errors.append("monthly stipend: must be more than zero")
+        out["amount"] = f"{amount:.2f}"
     if errors:
         raise ValidationFailedError("the letter is incomplete", errors)
-    if out["end_date"] < out["start_date"]:
+    if out.get("end_date", "9999") < out.get("start_date", ""):
         raise ValidationFailedError("check the dates", ["the end date is before the start date"])
     if kind is LetterKind.CERTIFICATE and out["end_date"] > ctx.today().isoformat():
         raise ValidationFailedError("check the dates", [f"the internship ends on {_day(out['end_date'])}: a "
@@ -79,7 +93,11 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
     return out
 
 
-def _next_number(ctx: Context, kind: LetterKind, year: int) -> str:
+def _next_number(ctx: Context, kind: LetterKind, issued_on: str) -> str:
+    year = issued_on[:4]
+    if kind is LetterKind.INVOICE:                     # GST: one series per financial year, at most 16 characters
+        start = int(year) - (issued_on[5:7] < "04")
+        year = f"{start % 100:02d}-{(start + 1) % 100:02d}"
     words = re.findall(r"[A-Za-z]+", ctx.settings.organization_name or "Company")
     prefix = f"{''.join(w[0] for w in words).upper()[:5]}/{CODE[kind]}/{year}/"
     used = [int(d.number.rsplit("/", 1)[1]) for d in ctx.store.letters.list(lambda d: d.number.startswith(prefix))]
@@ -95,13 +113,22 @@ def preview(ctx: Context, employee_id: str, kind: LetterKind, body: Mapping[str,
 
 def issue(ctx: Context, employee_id: str, kind: LetterKind, body: Mapping[str, Any], actor: str) -> IssuedDocument:
     e = ctx.store.employees.get(employee_id)
-    details = _details(ctx, e, kind, body)
+    return store_new(ctx, kind, _details(ctx, e, kind, body), actor, e)
+
+
+def store_new(ctx: Context, kind: LetterKind, details: Mapping[str, Any], actor: str,
+              intern: Employee | None = None) -> IssuedDocument:
+    """Give the next number and keep the document. An intern has at most one live letter of each kind."""
+    employee_id = intern.employee_id if intern else None
     with _lock:                                        # the database also refuses a repeated number
-        live = ctx.store.letters.list(lambda d: d.employee_id == employee_id and d.kind is kind and not d.cancelled)
-        if live:
-            raise InvalidTransitionError(f"{e.name} already has {live[0].number}. Cancel it first to issue a new one.")
+        if intern:
+            live = ctx.store.letters.list(
+                lambda d: d.employee_id == employee_id and d.kind is kind and not d.cancelled)
+            if live:
+                raise InvalidTransitionError(
+                    f"{intern.name} already has {live[0].number}. Cancel it first to issue a new one.")
         doc = IssuedDocument(new_id("letter"), ctx.organization_id, employee_id, kind,
-                             _next_number(ctx, kind, int(details["issued_on"][:4])), ctx.now(), actor, details)
+                             _next_number(ctx, kind, details["issued_on"]), ctx.now(), actor, details)
         ctx.store.letters.add(doc)
     ctx.record(EventType.DOCUMENT_ISSUED, object_type="issued_document", object_id=doc.document_id, actor=actor,
                payload={"number": doc.number, "kind": kind.value, "employee_id": employee_id})
@@ -155,6 +182,38 @@ def _offer_body(p: Any, d: Mapping[str, str]) -> str:
 <div class="sign"><div class="line"></div><b>{_e(d["name"])}</b><br>Accepted by the intern<br>Date: </div></div></div>"""
 
 
+def _stipend_body(p: Any, d: Mapping[str, str]) -> str:
+    """Follows the wording of the stipend letter the company already uses."""
+    org, name, role = _e(p.legal_name), _e(d["name"]), _e(d["designation"])
+    amount = Decimal(d["amount"])
+    money = f"₹{inr(amount).removesuffix('.00')}/- ({in_words(amount)})"
+    reach = "".join(f"<br>{k}: {_e(d[f])}" for k, f in (("Email", "email"), ("Contact", "phone")) if d.get(f))
+    duties = "".join(f"<p>{_e(x.strip())}</p>" for x in d.get("duties", "").splitlines() if x.strip())
+    papers = _e(d.get("papers"))
+    shared = (f"<p>As your {papers} have already been shared with you, this letter serves as the official confirmation "
+              "of your monthly stipend and appointment.</p>" if papers else
+              "<p>This letter serves as the official confirmation of your monthly stipend and appointment.</p>")
+    read = (f" I confirm that I have received and understood the terms and conditions mentioned in my {papers}."
+            if papers else "")
+    under = " and the applicable terms and conditions outlined in your Offer Letter" if "offer letter" in papers.lower() else ""
+    return f"""<div class="letter">
+<p>To:<br><b>{name}</b>{reach}</p>
+<p><b>Subject: Stipend Confirmation and Acceptance of Appointment – {role}</b></p>
+<p>Dear {name},</p>
+<p>Greetings from {org}.</p>
+<p>We are pleased to confirm your appointment as a <b>{role}</b> at {org}. Following your selection, we are offering
+you a monthly stipend of <b>{money}</b>.</p>
+{duties}
+<p>The stipend will be paid monthly, subject to your active engagement{under}.</p>
+{shared}
+<p><b>Acceptance</b></p>
+<p>I, <b>{name}</b>, hereby acknowledge and accept the monthly stipend of {money} for the position of {role} at
+{org}.{read} I agree to abide by the organization's policies, maintain confidentiality, and fulfil my assigned
+responsibilities.</p>
+<div class="signs">{_signature(p)}
+<div class="sign"><div class="line"></div><b>{name}</b><br>Candidate Acceptance<br>Date: </div></div></div>"""
+
+
 def _certificate_body(p: Any, d: Mapping[str, str]) -> str:
     team = f" in the <b>{_e(d['team'])}</b> team" if d.get("team") else ""
     work = f"<p class='work'>{_e(d['work'])}</p>" if d.get("work") else ""
@@ -168,10 +227,15 @@ from <b>{_day(d["start_date"])}</b> to <b>{_day(d["end_date"])}</b>.</p>
 {_signature(p)}</div>"""
 
 
-def render(ctx: Context, doc: IssuedDocument) -> str:
+def check_printable(doc: IssuedDocument) -> None:
     if doc.cancelled:
         raise InvalidTransitionError(f"{doc.number} was cancelled and cannot be printed")
+
+
+def render(ctx: Context, doc: IssuedDocument) -> str:
+    check_printable(doc)
     p, d = get_profile(ctx), doc.details
-    body = _offer_body(p, d) if doc.kind is LetterKind.OFFER_LETTER else _certificate_body(p, d)
+    body = {LetterKind.OFFER_LETTER: _offer_body, LetterKind.STIPEND_LETTER: _stipend_body,
+            LetterKind.CERTIFICATE: _certificate_body}[doc.kind](p, d)
     return _page(p, TITLE[doc.kind], doc.number, date.fromisoformat(d["issued_on"]), body, "", sign=False,
                  draft=doc.number == "DRAFT")

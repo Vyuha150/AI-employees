@@ -424,19 +424,24 @@ class OrgProfile:
 
 
 # ---------------------------------------------------------------------------------------
-# offer letters and internship certificates
+# issued documents: offer letters, certificates, NDAs, quotations, invoices and MoUs
 # ---------------------------------------------------------------------------------------
 class LetterKind(StrEnum):
     OFFER_LETTER = "OFFER_LETTER"
     CERTIFICATE = "CERTIFICATE"
+    STIPEND_LETTER = "STIPEND_LETTER"
+    NDA = "NDA"
+    QUOTATION = "QUOTATION"
+    INVOICE = "INVOICE"
+    MOU = "MOU"
 
 
 @dataclass(frozen=True)
 class IssuedDocument:
-    """A letter as it was issued. Never edited: a mistake is cancelled and issued again."""
+    """A document as it was issued. Never edited: a mistake is cancelled and issued again."""
     document_id: str
     organization_id: str
-    employee_id: str
+    employee_id: str | None                      # the intern, for offer letters and certificates
     kind: LetterKind
     number: str                                  # VIF/OL/2026/001
     created_at: datetime

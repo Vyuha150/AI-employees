@@ -1,4 +1,4 @@
-"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migrations 0004 to 0007).
+"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migrations 0004 to 0008).
 
 Both use the shared repository contract (add / get / find / update with optimistic versioning /
 list). The PostgreSQL tables follow the same layout as the core tables: organization-scoped rows,

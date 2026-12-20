@@ -182,6 +182,9 @@ def _page(p: OrgProfile, title: str, ref: str, issued: date, body: str, footer_n
   .note {{ margin-top: 22px; border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5pt; color: #666; }}
   .letter ol {{ margin: 4px 0; padding-left: 20px; }} .letter p {{ margin: 8px 0; }}
   .signs {{ display: flex; justify-content: space-between; break-inside: avoid; }}
+  .doc .num {{ text-align: right; }} .doc .total td {{ background: #f4f4e6; font-weight: 700; font-size: 11pt; }}
+  .parties {{ display: flex; justify-content: space-between; gap: 10mm; margin-bottom: 12px; }}
+  .parties > div {{ overflow-wrap: anywhere; }} .facts {{ text-align: right; }} .closing {{ break-inside: avoid; }}
   .certificate {{ text-align: center; font-size: 13pt; line-height: 1.7; padding: 4mm 6mm 0; }}
   .certificate .who {{ font-size: 25pt; font-weight: 600; margin: 6px auto; padding: 0 10mm 4px; color: {color};
                        border-bottom: 2px solid #c9c015; width: fit-content; }}
