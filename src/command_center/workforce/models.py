@@ -421,3 +421,26 @@ class OrgProfile:
     logo_data_uri: str = ""                      # data:image/png;base64,... (max ~300 KB)
     brand_color: str = "#212a33"
     version: int = 0
+
+
+# ---------------------------------------------------------------------------------------
+# offer letters and internship certificates
+# ---------------------------------------------------------------------------------------
+class LetterKind(StrEnum):
+    OFFER_LETTER = "OFFER_LETTER"
+    CERTIFICATE = "CERTIFICATE"
+
+
+@dataclass(frozen=True)
+class IssuedDocument:
+    """A letter as it was issued. Never edited: a mistake is cancelled and issued again."""
+    document_id: str
+    organization_id: str
+    employee_id: str
+    kind: LetterKind
+    number: str                                  # VIF/OL/2026/001
+    created_at: datetime
+    created_by: str
+    details: Mapping[str, Any] = field(default_factory=dict)
+    cancelled: bool = False
+    version: int = 0

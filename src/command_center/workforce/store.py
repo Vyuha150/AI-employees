@@ -1,4 +1,4 @@
-"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migrations 0004 to 0006).
+"""Storage for workforce records: in memory (development, tests) or PostgreSQL (migrations 0004 to 0007).
 
 Both use the shared repository contract (add / get / find / update with optimistic versioning /
 list). The PostgreSQL tables follow the same layout as the core tables: organization-scoped rows,
@@ -21,6 +21,7 @@ from .models import (
     InboundMessage,
     InternReview,
     InternTask,
+    IssuedDocument,
     OrgProfile,
     OutboundMessage,
     ProductStudy,
@@ -54,6 +55,8 @@ REPOS = {
                 lambda r: {"status": r.status.value, "created_at": r.created_at}),
     "ad_reviews": ("wf_ad_reviews", AdReview, "review_id",
                    lambda r: {"status": r.status.value, "created_at": r.created_at}),
+    "letters": ("wf_issued_documents", IssuedDocument, "document_id",
+                lambda r: {"employee_id": r.employee_id, "number": r.number, "created_at": r.created_at}),
     "org_profile": ("wf_org_profile", OrgProfile, "profile_id", lambda r: {"created_at": r.updated_at}),
 }
 

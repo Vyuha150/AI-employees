@@ -2187,6 +2187,156 @@ Request body:
 }
 ```
 
+#### `GET /v1/workforce/letters/of/{employee_id}`
+
+Offer letters and certificates of one intern
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/workforce/letters`
+
+Issue an offer letter or internship certificate, or preview it as a draft
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "accept_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "designation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "employee_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "end_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "hours": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "issued_on": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "OFFER_LETTER",
+        "CERTIFICATE"
+      ],
+      "type": "string"
+    },
+    "location": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "preview": {
+      "type": "boolean"
+    },
+    "reporting_to": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stipend": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "team": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "terms": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "work": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "employee_id",
+    "kind"
+  ],
+  "type": "object"
+}
+```
+
+#### `GET /v1/workforce/letters/{document_id}/document`
+
+Print an issued letter again (HTML)
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/workforce/letters/{document_id}/cancel`
+
+Cancel an issued letter; its number is not used again
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
 #### `GET /v1/workforce/letterhead`
 
 Company details printed on documents

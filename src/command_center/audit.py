@@ -80,6 +80,8 @@ class EventType(StrEnum):
 
     CHANGE_REQUEST_CREATED = "change_request.created"
     CHANGE_REQUEST_UPDATED = "change_request.updated"
+    DOCUMENT_ISSUED = "document.issued"
+    DOCUMENT_CANCELLED = "document.cancelled"
     OUTCOME_RECORDED = "outcome.recorded"
 
     OUTPUT_CREATED = "output.created"

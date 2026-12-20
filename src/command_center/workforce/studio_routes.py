@@ -19,7 +19,8 @@ from ..errors import ValidationFailedError
 from ..http_api import OPT_STR, STR, ApiError, Ctx, Route, _paged, obj
 from .documents import (PROFILE_FIELDS, get_profile, intake_document, intern_summary_document, intern_summary_xlsx,
                         product_document, update_profile)
-from .models import IntakeSource, IntakeStatus, StudyStatus
+from . import letters
+from .models import IntakeSource, IntakeStatus, LetterKind, StudyStatus
 from .routes import _actor, _rows, _wf
 from .service import to_plain
 
@@ -281,6 +282,29 @@ def _test_email(c: Ctx) -> Any:
 # ---------------------------------------------------------------------------------------
 # route table
 # ---------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------
+# offer letters and certificates (founder and executives)
+# ---------------------------------------------------------------------------------------
+def _letters_wf(c: Ctx) -> Any:
+    wf = _wf(c, "workforce:manage")
+    if _viewer(c)["role"] not in ("founder", "executive"):
+        raise ApiError(403, "FORBIDDEN", "Only the founder and executives can issue letters and certificates")
+    return wf
+
+
+def _letter_create(c: Ctx) -> Any:
+    wf = _letters_wf(c)
+    body = {k: v for k, v in c.body.items() if k not in ("employee_id", "kind", "preview")}
+    try:
+        kind = LetterKind(c.body["kind"])
+    except ValueError:
+        raise ApiError(422, "VALIDATION_FAILED", "kind must be OFFER_LETTER or CERTIFICATE") from None
+    if c.body.get("preview"):
+        return {"html": letters.preview(wf.ctx, c.body["employee_id"], kind, body)}
+    doc = letters.issue(wf.ctx, c.body["employee_id"], kind, body, _actor(c))
+    return {**to_plain(doc), "html": letters.render(wf.ctx, doc)}
+
+
 def build_studio_routes() -> list[Route]:
     R = Route
     W = "workforce"
@@ -351,6 +375,21 @@ def build_studio_routes() -> list[Route]:
         # email check
         R("POST", "/v1/workforce/channels/test-email", _test_email,
           "Send one test email to check the email account (workforce:approve)", W, body=obj({"to": STR})),
+        # offer letters and certificates
+        R("GET", "/v1/workforce/letters/of/{employee_id}",
+          lambda c: to_plain(letters.listing(_letters_wf(c).ctx, c.params["employee_id"])),
+          "Offer letters and certificates of one intern", W),
+        R("POST", "/v1/workforce/letters", _letter_create,
+          "Issue an offer letter or internship certificate, or preview it as a draft", W,
+          body=obj({"employee_id": STR, "kind": {"type": "string", "enum": [k.value for k in LetterKind]}},
+                   {"preview": {"type": "boolean"},
+                    **{k: OPT_STR for k in (*letters.TEXT_FIELDS, *letters.DATE_FIELDS)}})),
+        R("GET", "/v1/workforce/letters/{document_id}/document",
+          lambda c: {"html": letters.render(_letters_wf(c).ctx, _wf(c).ctx.store.letters.get(c.params["document_id"]))},
+          "Print an issued letter again (HTML)", W),
+        R("POST", "/v1/workforce/letters/{document_id}/cancel",
+          lambda c: to_plain(letters.cancel(_letters_wf(c).ctx, c.params["document_id"], _actor(c))),
+          "Cancel an issued letter; its number is not used again", W, body=obj()),
         # letterhead
         R("GET", "/v1/workforce/letterhead", lambda c: to_plain(get_profile(_wf(c).ctx)),
           "Company details printed on documents", W),

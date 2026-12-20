@@ -53,7 +53,8 @@ def dsn():
 def db(dsn):
     d = Database(dsn)
     assert apply_migrations(d) == ["0001_core.sql", "0002_operations.sql", "0003_api.sql", "0004_workforce.sql",
-                                  "0005_workforce_studio.sql"]
+                                  "0005_workforce_studio.sql", "0006_workforce_ads.sql",
+                                  "0007_workforce_letters.sql"]
     assert apply_migrations(d) == []                    # idempotent
     yield d
     d.close()
@@ -328,3 +329,29 @@ def test_service_account_membership_in_postgres(db):
     ms = [m for m in PgMembershipDirectory(db).memberships(uid) if m.organization_id == "org_svc"]
     assert len(ms) == 1 and set(SERVICE_ROLES) <= set(ms[0].roles)
     assert "workforce:approve" in ms[0].permissions
+
+
+def test_letters_persist_and_numbers_cannot_repeat(db):
+    from dataclasses import replace
+
+    from command_center.workforce import letters
+    from command_center.workforce.models import LetterKind
+    from command_center.workforce.service import WorkforceService
+    from command_center.workforce.base import Context
+    from command_center.workforce.store import WorkforceStore
+
+    from .test_workforce import Channels, FakeMailer, Telephony, WhatsApp, settings
+    org = ensure_organization(db, "org_letters", "org_letters", "Asia/Kolkata", "INR")
+    ch = Channels(Telephony(), WhatsApp(), FakeMailer(), None, "https://x.example", "s" * 24, "a", "v")
+    ctx = Context("org_letters", WorkforceStore.postgres(db, org, "org_letters"), settings(), ch)
+    wf = WorkforceService(ctx)
+    e = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.in", role="Intern")
+    body = {"start_date": "2026-01-01", "end_date": "2026-02-01"}
+    doc = letters.issue(ctx, e.employee_id, LetterKind.CERTIFICATE, body, "boss")
+    back = ctx.store.letters.get(doc.document_id)
+    assert back.kind is LetterKind.CERTIFICATE and back.details["start_date"] == "2026-01-01"
+    assert "Asha" in letters.render(ctx, back)
+    with pytest.raises(Exception):                     # the database is the last guard
+        ctx.store.letters.add(replace(doc, document_id=str(uuid.uuid4())))
+    assert letters.cancel(ctx, doc.document_id, "boss").cancelled
+    assert letters.issue(ctx, e.employee_id, LetterKind.CERTIFICATE, body, "boss").number.endswith("/002")

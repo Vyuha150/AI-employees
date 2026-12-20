@@ -349,6 +349,24 @@ def test_studio_routes(clock):
                          {"transcript": "AI: What do you need?\nClient: An attendance app for 2,000 students."},
                          headers=founder)
     assert s == 200 and body["data"]["status"] == "ANALYSED"
+    s, body, _ = st.call("POST", "/v1/workforce/letters", user, {"employee_id": asha.employee_id, "kind": "BOND"},
+                         headers=founder)
+    assert s == 422, body
+    letter = {"employee_id": asha.employee_id, "kind": "OFFER_LETTER", "designation": "Intern", "stipend": "Unpaid",
+              "start_date": "2027-01-04", "end_date": "2027-03-04"}
+    s, body, _ = st.call("POST", "/v1/workforce/letters", user, letter, headers=intern)
+    assert s == 403, body
+    s, body, _ = st.call("POST", "/v1/workforce/letters", user, {**letter, "preview": True}, headers=founder)
+    assert s == 200 and "DRAFT" in body["data"]["html"], body
+    s, body, _ = st.call("POST", "/v1/workforce/letters", user, letter, headers=founder)
+    assert s == 200 and "/OL/" in body["data"]["number"], body
+    lid = body["data"]["document_id"]
+    s, body, _ = st.call("GET", f"/v1/workforce/letters/of/{asha.employee_id}", user, headers=founder)
+    assert [d["document_id"] for d in body["data"]["items"]] == [lid] and body["data"]["default_terms"]
+    s, body, _ = st.call("GET", f"/v1/workforce/letters/{lid}/document", user, headers=founder)
+    assert s == 200 and "Internship Offer Letter" in body["data"]["html"]
+    s, body, _ = st.call("POST", f"/v1/workforce/letters/{lid}/cancel", user, {}, headers=founder)
+    assert s == 200 and body["data"]["cancelled"] is True
     s, body, _ = st.call("PUT", "/v1/workforce/letterhead", user, {"legal_name": "Vyuha"}, headers=founder)
     assert s == 200 and body["data"]["legal_name"] == "Vyuha"
     s, body, _ = st.call("GET", f"/v1/legal/intakes/{iid}/document", user)

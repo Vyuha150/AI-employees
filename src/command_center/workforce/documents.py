@@ -11,7 +11,7 @@ import base64
 import re
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import date
 from html import escape
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -121,7 +121,8 @@ _ICONS = {
 }
 
 
-def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, footer_note: str) -> str:
+def _page(p: OrgProfile, title: str, ref: str, issued: date, body: str, footer_note: str, *, sign: bool = True,
+          draft: bool = False) -> str:
     """The letterhead repeats on every printed page: the artwork is fixed, and the head and foot of the
     outer table keep the text clear of it."""
     color = p.brand_color if _COLOR.match(p.brand_color or "") else DARK
@@ -134,9 +135,9 @@ def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, foot
     head_mm = 63 + 4 * max(0, rows - 3)                        # a long address pushes the text down
     contact = "".join(f"<span class='c-{k}'><svg viewBox='0 0 24 24' aria-hidden='true'>{_ICONS[k]}</svg>{_e(v)}</span>"
                       for k, v in (("website", p.website), ("phone", p.phone), ("email", p.email)) if v)
-    sign = ""
-    if p.signatory_name:
-        sign = (f"<div class='sign'><div class='line'></div><b>{_e(p.signatory_name)}</b><br>"
+    signature = ""
+    if sign and p.signatory_name:
+        signature = (f"<div class='sign'><div class='line'></div><b>{_e(p.signatory_name)}</b><br>"
                 f"{_e(p.signatory_title)}<br>{_e(p.legal_name)}</div>")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{_e(title)} - {_e(ref)}</title>
@@ -179,12 +180,20 @@ def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, foot
   .sign {{ margin-top: 40px; width: 240px; font-size: 10pt; break-inside: avoid; }}
   .sign .line {{ border-top: 1px solid #333; margin-bottom: 4px; }}
   .note {{ margin-top: 22px; border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5pt; color: #666; }}
+  .letter ol {{ margin: 4px 0; padding-left: 20px; }} .letter p {{ margin: 8px 0; }}
+  .signs {{ display: flex; justify-content: space-between; break-inside: avoid; }}
+  .certificate {{ text-align: center; font-size: 13pt; line-height: 1.7; padding: 4mm 6mm 0; }}
+  .certificate .who {{ font-size: 25pt; font-weight: 600; margin: 6px auto; padding: 0 10mm 4px; color: {color};
+                       border-bottom: 2px solid #c9c015; width: fit-content; }}
+  .certificate .sign {{ text-align: left; margin-top: 24mm; line-height: 1.45; }}
+  .draft {{ position: absolute; top: 150mm; left: 0; width: 210mm; text-align: center; font-size: 80pt; font-weight: 700;
+            color: rgba(200, 30, 30, .13); transform: rotate(-30deg); pointer-events: none; }}
   .noprint {{ text-align: center; padding-top: 14px; }}
   .noprint button {{ font: inherit; font-weight: 600; padding: 8px 18px; cursor: pointer; }}
   @media print {{
     body {{ background: #fff; }} .noprint {{ display: none; }}
     .sheet {{ margin: 0; min-height: 0; overflow: visible; }}
-    .lh-top, .lh-bottom {{ position: fixed; }}
+    .lh-top, .lh-bottom, .draft {{ position: fixed; }}
     h3 {{ break-after: avoid; }} .doc tr, .score {{ break-inside: avoid; }} .doc thead {{ display: table-header-group; }}
   }}
 </style></head>
@@ -194,14 +203,15 @@ def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, foot
 <div class="lh-top">{_top_art(color)}{logo}
 <div class="org"><h1>{_e(p.legal_name or "Organization")}</h1>{under}</div></div>
 <div class="lh-bottom"><div class="contact">{contact}</div>{_bottom_art(color)}</div>
+{'<div class="draft">DRAFT</div>' if draft else ""}
 <table class="frame"><thead><tr><td><div class="keep-top"></div></td></tr></thead>
 <tfoot><tr><td><div class="keep-bottom"></div></td></tr></tfoot>
 <tbody><tr><td><div class="doc">
 <div class="meta"><span>Ref: {_e(ref)}</span><span>Date: {issued:%d %B %Y}</span></div>
 <h2 class="title">{_e(title)}</h2>
 {body}
-{sign}
-<div class="note">{_e(footer_note)}</div>
+{signature}
+{f'<div class="note">{_e(footer_note)}</div>' if footer_note else ''}
 </div></td></tr></tbody></table>
 </div></body></html>"""
 
