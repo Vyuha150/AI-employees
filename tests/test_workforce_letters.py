@@ -33,16 +33,29 @@ def days(wf, start, end):
 
 
 def test_offer_letter_is_numbered_stored_and_escaped(wf, asha):
-    body = {**days(wf, 3, 63), "stipend": "Unpaid", "reporting_to": "Team lead"}
+    body = {"duties": "As {role}, you will <i>build</i> apps."}
     doc = letters.issue(wf.ctx, asha.employee_id, OFFER, body, "boss")
     assert doc.number.endswith(f"/OL/{wf.ctx.today().year}/001")
     html = letters.render(wf.ctx, doc)
-    for text in ("Asha &lt;b&gt;R", "Web developer intern", "Unpaid", "not an offer of employment", doc.number,
-                 "Accepted by the intern", "Founder &amp; Director", 'class="art-top"'):
+    for text in ("Asha &lt;b&gt;R", "Web developer intern", "Subject: Offer of Appointment", doc.number,
+                 "<h3>1. Designation</h3>", "<h3>2. Technical Areas</h3>", "<b>Backend Development</b>",
+                 "<li>complete assigned deliverables within agreed timelines.</li></ul>", "<h3>18. Termination</h3>",
+                 "<h3>19. Acceptance</h3>", "ACCEPTANCE OF OFFER", "Email: asha@x.in",
+                 "As Web developer intern, you will &lt;i&gt;build", "Founder &amp; Director", 'class="art-top"'):
         assert text in html
     assert "<b>R" not in html and "DRAFT" not in html
     update_profile(wf.ctx, {"signatory_name": "A. Director", "signatory_title": "Director"}, "boss")
     assert "A. Director" in letters.render(wf.ctx, doc)
+
+
+def test_offer_letter_sections_can_be_changed_and_renumber(wf, asha):
+    body = {"skills": "", "summary": "", "terms": "# Conduct\nBe kind.\n- one\n- two\nAfter.", "accept_by": "2099-01-01",
+            **days(wf, 1, 30)}
+    html = letters.preview(wf.ctx, asha.employee_id, OFFER, body)
+    for text in ("<h3>2. Key Responsibilities</h3>", "<h3>3. Conduct</h3><p>Be kind.</p><ul><li>one</li><li>two</li></ul>"
+                 "<p>After.</p>", "<h3>4. Acceptance</h3>", "by 1 January 2099", "Period: from"):
+        assert text in html
+    assert "Technical Areas" not in html and "GitHub &amp; Repository" not in html
 
 
 def test_stipend_letter_follows_the_company_wording(wf, asha):
@@ -72,15 +85,14 @@ def test_certificate_only_after_the_internship_ends(wf, asha):
 
 
 def test_missing_details_and_wrong_dates_are_refused(wf, asha):
-    for body in ({"stipend": "Unpaid"}, days(wf, 1, 30), {**days(wf, 30, 1), "stipend": "Unpaid"},
-                 {"start_date": "soon", "end_date": "later", "stipend": "x"}):
+    for body in ({"duties": " "}, {"designation": ""}, days(wf, 30, 1), {"start_date": "soon"}):
         with pytest.raises(ValidationFailedError):
             letters.issue(wf.ctx, asha.employee_id, OFFER, body, "boss")
     assert letters.listing(wf.ctx, asha.employee_id)["items"] == []
 
 
 def test_preview_stores_nothing_and_cancel_never_reuses_a_number(wf, asha):
-    body = {**days(wf, 1, 30), "stipend": "Unpaid"}
+    body = days(wf, 1, 30)
     assert "DRAFT" in letters.preview(wf.ctx, asha.employee_id, OFFER, body)
     assert letters.listing(wf.ctx, asha.employee_id)["items"] == []
     first = letters.issue(wf.ctx, asha.employee_id, OFFER, body, "boss")

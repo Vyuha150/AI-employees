@@ -1,0 +1,77 @@
+# The company's own offer letter (written for a Full Stack & AI Application Developer), used as the starting
+# text of every offer letter. The founder can change all of it on each letter.
+# {role} becomes the person's role. In "skills" each line is "Area: technologies". In "terms" a line starting with
+# "# " begins a numbered section and a line starting with "- " is a bullet point.
+
+summary: |-
+  Based on your technical profile and demonstrated capabilities across frontend development, backend development, databases, artificial intelligence, application development, and deployment technologies, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
+  In this role, you will contribute to the design, development, integration, deployment, maintenance, debugging, and continuous improvement of web applications, software platforms, AI-powered applications, internal technology systems, and other digital initiatives undertaken by Vyuha Innovation Foundation.
+
+skills: |-
+  Frontend Development: HTML, CSS, JavaScript, React.js, Vite, Bootstrap, Tailwind CSS, responsive UI development
+  Backend Development: Python, Flask, Node.js, Express.js, REST APIs, backend services and API development
+  Programming: Python, JavaScript, C, Java
+  Database: MongoDB, MySQL, Firebase, database integration and data management
+  AI / ML: Machine Learning fundamentals, Generative AI, LLM integration, RAG, AI-powered application development
+  Tools & Technologies: Git, GitHub, VS Code, Docker, VPS
+  Deployment: Website hosting, VPS deployment, server configuration, domain and hosting setup
+  Application Integration: API integration, authentication, debugging, database integration and application connectivity
+
+duties: |-
+  As {role}, you will be responsible for developing and maintaining frontend and backend applications, creating responsive user interfaces, developing and integrating REST APIs, working with databases, implementing authentication and application security practices, integrating AI/ML capabilities where required, developing AI-powered applications and LLM/RAG-based solutions, debugging and resolving technical issues, managing source code using Git and GitHub, deploying applications to hosting environments and VPS infrastructure, configuring servers and domains, and supporting the maintenance and improvement of deployed applications.
+  You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
+
+terms: |-
+  # Project Responsibilities
+  You may be required to work independently or as part of a multidisciplinary team involving developers, designers, project managers, researchers, students, consultants, and other technical personnel.
+  You are expected to:
+  - understand assigned technical requirements;
+  - develop solutions according to approved specifications;
+  - maintain clean, structured, and reasonably documented code;
+  - test and debug applications before deployment;
+  - maintain appropriate version-control practices;
+  - protect project credentials and technical information;
+  - document important deployment and configuration procedures;
+  - support troubleshooting and maintenance after deployment; and
+  - complete assigned deliverables within agreed timelines.
+  # Deployment & Infrastructure
+  Where assigned, you may be responsible for website hosting, VPS deployment, server configuration, domain configuration, application deployment, environment configuration, database connectivity, SSL configuration, application monitoring, and basic infrastructure maintenance.
+  All production credentials, servers, domains, repositories, databases, API keys, deployment accounts and related infrastructure shall remain under the authorized control of Vyuha Innovation Foundation or its designated account holders.
+  # AI & Technology Development
+  Where applicable, you may contribute to AI-powered applications involving Generative AI, Large Language Models, Retrieval-Augmented Generation, API-based AI integrations, automation, intelligent assistants, data processing, and other emerging technologies.
+  All AI-generated or AI-assisted work produced specifically as part of an assigned Vyuha project shall be subject to the Foundation's applicable intellectual-property, confidentiality, security, and project-ownership requirements.
+  # Nature of Appointment
+  This appointment shall be subject to the employment/engagement terms, organizational policies, project requirements, and applicable procedures of Vyuha Innovation Foundation.
+  You are expected to perform your responsibilities professionally and maintain the confidentiality and security of all Foundation and project information.
+  # Confidentiality
+  You shall maintain strict confidentiality regarding Vyuha's source code, repositories, databases, credentials, API keys, server information, client information, project requirements, business information, internal systems, research, technical architecture, documentation, pricing, proposals, financial information, and other proprietary information.
+  You shall not disclose, copy, publish, distribute, transfer, sell, reuse, or make such information available to any unauthorized person or organization.
+  # Intellectual Property
+  All software, source code, documentation, technical architecture, APIs, application components, databases, deployment configurations, designs, workflows, automation scripts, AI integrations and other work product specifically created by you in the course of your authorized responsibilities for Vyuha shall be subject to the Foundation's applicable intellectual-property and assignment terms.
+  You shall cooperate with Vyuha in documenting or executing any intellectual-property assignment or related documentation reasonably required for work created for the Foundation.
+  # GitHub & Repository Requirements
+  All Vyuha project repositories shall be maintained through accounts and repositories authorized by the Foundation.
+  You shall not publish Vyuha's private or proprietary source code on personal GitHub repositories or other public platforms without written authorization.
+  You shall not transfer, delete, duplicate, mirror, modify access to, or otherwise interfere with Vyuha repositories without authorization.
+  # Credentials & Security
+  All passwords, API keys, tokens, SSH credentials, database credentials, VPS credentials, hosting accounts, domain accounts and administrative credentials provided to you shall be treated as confidential.
+  You shall not intentionally expose credentials through source code, public repositories, screenshots, documents, messaging platforms or other unauthorized locations.
+  Any suspected security incident, credential compromise, unauthorized access or accidental exposure shall be reported to the Foundation promptly.
+  # Data Protection
+  You shall use databases, user information, client information, student information and other data only for authorized Foundation purposes.
+  You shall not download, transfer, retain, sell, disclose, copy or otherwise use Foundation data for personal, freelance, commercial or unauthorized purposes.
+  # Portfolio & Public Disclosure
+  You shall not publicly disclose unpublished Vyuha projects, internal dashboards, source code, screenshots, client information, system architecture, credentials or confidential technical information without prior written authorization.
+  Any permitted portfolio reference shall be subject to the conditions specified by Vyuha.
+  # Handover
+  Upon completion of a project or termination of your association with the Foundation, you shall provide complete handover of all assigned work, including source code, repositories, documentation, deployment information, credentials under your control, database information, pending tasks and other project materials.
+  You shall reasonably cooperate with the Foundation to ensure continuity of technical operations.
+  # Compensation
+  Your applicable compensation, salary structure, payment schedule, benefits, reimbursements, incentives, or other financial terms shall be communicated separately and shall be governed by the applicable employment or engagement agreement issued by Vyuha Innovation Foundation.
+  # Reporting
+  You shall report to the designated technology/project leadership of Vyuha Innovation Foundation and coordinate with relevant development, design, project-management, operations, research, and organizational teams.
+  # Professional Conduct
+  You shall perform your responsibilities with reasonable care, diligence, integrity, and professionalism and shall comply with the Foundation's applicable policies and lawful instructions.
+  # Termination
+  The employment/engagement may be terminated in accordance with the applicable employment terms, organizational policies, and applicable law.
+  Upon termination, you shall immediately cooperate with the Foundation regarding project handover, access transfer, return of organizational property, and protection of confidential information.

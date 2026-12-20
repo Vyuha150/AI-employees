@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import re
 import threading
+from functools import lru_cache
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping
 
+import yaml
+
 from ..audit import EventType
 from ..common import new_id
 from ..errors import InvalidTransitionError, ValidationFailedError
+from ..resources import read_text
 from .base import Context
 from .documents import _e, _page, get_profile
 from .models import Employee, IssuedDocument, LetterKind
@@ -25,25 +29,25 @@ from .money import in_words, inr, number
 CODE = {LetterKind.OFFER_LETTER: "OL", LetterKind.CERTIFICATE: "IC", LetterKind.STIPEND_LETTER: "SL",
         LetterKind.NDA: "NDA", LetterKind.QUOTATION: "QT", LetterKind.INVOICE: "IN", LetterKind.MOU: "MOU"}
 INTERN_KINDS = (LetterKind.OFFER_LETTER, LetterKind.STIPEND_LETTER, LetterKind.CERTIFICATE)
-TITLE = {LetterKind.OFFER_LETTER: "Internship Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship",
+TITLE = {LetterKind.OFFER_LETTER: "Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship",
          LetterKind.STIPEND_LETTER: "Stipend and Acceptance Letter"}
-TEXT_FIELDS = {"name": 120, "designation": 120, "team": 120, "stipend": 200, "location": 200, "hours": 200,
-               "reporting_to": 120, "terms": 4000, "work": 600,
-               "amount": 20, "email": 200, "phone": 40, "duties": 3000, "papers": 200}
+TEXT_FIELDS = {"name": 120, "designation": 120, "team": 120, "work": 600, "amount": 20, "email": 200, "phone": 40,
+               "papers": 200, "summary": 3000, "skills": 3000, "duties": 4000, "terms": 15000}
 DATE_FIELDS = ("issued_on", "start_date", "end_date", "accept_by")
 REQUIRED = {
-    LetterKind.OFFER_LETTER: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date",
-                              "stipend": "stipend (write Unpaid if there is none)", "terms": "terms"},
+    LetterKind.OFFER_LETTER: {"name": "name", "designation": "role", "duties": "key responsibilities"},
     LetterKind.CERTIFICATE: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date"},
     LetterKind.STIPEND_LETTER: {"name": "name", "designation": "role", "amount": "monthly stipend"},
 }
-DEFAULT_TERMS = """\
-This is an internship for learning and training. It is not an offer of employment.
-You will submit a report of your work every working day.
-You will keep all information about the organisation, its clients and its projects confidential, during and after the internship.
-Work you create for the organisation during the internship belongs to the organisation.
-Either side may end the internship by giving written notice.
-A certificate will be issued after you complete the internship successfully."""
+OFFER_TEXT = ("summary", "skills", "duties", "terms")
+
+
+@lru_cache(maxsize=1)
+def offer_text() -> dict[str, str]:
+    """The company's own offer letter, as the starting text of the form (config/offer_letter.yaml)."""
+    raw = yaml.safe_load(read_text("config", "offer_letter.yaml"))
+    return {k: str(raw[k]).strip() for k in OFFER_TEXT}
+
 
 _lock = threading.Lock()
 
@@ -56,10 +60,13 @@ def _day(v: Any) -> str:
 def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any]) -> dict[str, str]:
     errors: list[str] = []
     out: dict[str, str] = {}
-    start = {"name": e.name, "designation": e.role, "team": e.team, "start_date": e.start_date, "end_date": e.end_date,
-             "issued_on": ctx.today(), "terms": DEFAULT_TERMS if kind is LetterKind.OFFER_LETTER else None}
-    if kind is LetterKind.STIPEND_LETTER:
+    start: dict[str, Any] = {"name": e.name, "designation": e.role, "issued_on": ctx.today()}
+    if kind is LetterKind.CERTIFICATE:
+        start |= {"team": e.team, "start_date": e.start_date, "end_date": e.end_date}
+    else:
         start |= {"email": e.email, "phone": e.phone}
+    if kind is LetterKind.OFFER_LETTER:
+        start |= offer_text()
     for key, limit in TEXT_FIELDS.items():
         raw = body[key] if body.get(key) is not None else start.get(key)
         text = str(raw or "").strip()
@@ -149,7 +156,7 @@ def listing(ctx: Context, employee_id: str) -> dict[str, Any]:
     ctx.store.employees.get(employee_id)
     docs = sorted(ctx.store.letters.list(lambda d: d.employee_id == employee_id), key=lambda d: d.created_at,
                   reverse=True)
-    return {"items": docs, "default_terms": DEFAULT_TERMS, "signatory": get_profile(ctx).signatory_name}
+    return {"items": docs, "offer_text": offer_text(), "signatory": get_profile(ctx).signatory_name}
 
 
 # ---------------------------------------------------------------------------------------
@@ -162,24 +169,64 @@ def _signature(p: Any) -> str:
     return f"<div class='sign'><div class='line'></div>{who}<br>{_e(p.legal_name)}</div>"
 
 
+def _paragraphs(text: str, role: str) -> str:
+    """Plain lines as paragraphs, lines starting with "- " as bullet points."""
+    out, bullets = "", ""
+    for line in [*(x.strip() for x in text.replace("{role}", role).splitlines()), ""]:
+        if line.startswith("- "):
+            bullets += f"<li>{_e(line[2:].strip())}</li>"
+            continue
+        if bullets and line:
+            out, bullets = out + f"<ul>{bullets}</ul>", ""
+        if line:
+            out += f"<p>{_e(line)}</p>"
+    return out + (f"<ul>{bullets}</ul>" if bullets else "")
+
+
+def _skills_table(text: str) -> str:
+    rows = ""
+    for line in filter(None, (x.strip() for x in text.splitlines())):
+        area, colon, detail = line.partition(":")
+        rows += (f"<tr><td><b>{_e(area.strip())}</b></td><td>{_e(detail.strip())}</td></tr>" if colon
+                 else f"<tr><td colspan='2'>{_e(line)}</td></tr>")
+    return (f"<table><thead><tr><th style='width:24%'>Area</th><th>Technologies / Responsibilities</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>")
+
+
 def _offer_body(p: Any, d: Mapping[str, str]) -> str:
-    org = _e(p.legal_name)
-    rows = [("Role", _e(d["designation"])), ("Team", _e(d.get("team"))),
-            ("Duration", f"{_day(d['start_date'])} to {_day(d['end_date'])}"), ("Stipend", _e(d["stipend"])),
-            ("Place of work", _e(d.get("location"))), ("Working hours", _e(d.get("hours"))),
-            ("Reporting to", _e(d.get("reporting_to")))]
-    table = "".join(f"<tr><th style='width:28%'>{k}</th><td>{v}</td></tr>" for k, v in rows if v)
-    terms = "".join(f"<li>{_e(t.strip())}</li>" for t in d["terms"].splitlines() if t.strip())
+    """Follows the offer letter the company already uses, section by section."""
+    org, name, role = _e(p.legal_name), _e(d["name"]), _e(d["designation"])
+    reach = "".join(f"<br>{k}: {_e(d[f])}" for k, f in (("Email", "email"), ("Mobile", "phone")) if d.get(f))
+    period = ""
+    if d.get("start_date"):
+        until = f" to {_day(d['end_date'])}" if d.get("end_date") else ""
+        period = f"<p>Period: from {_day(d['start_date'])}{until}.</p>"
+    sections = [("Designation", f"<p><b>{role}</b></p>{period}")]
+    if d.get("skills"):
+        sections.append(("Technical Areas", "<p>Your role may involve working across the following technical areas:</p>"
+                         + _skills_table(d["skills"])))
+    sections.append(("Key Responsibilities", _paragraphs(d["duties"], d["designation"])))
+    for part in re.split(r"(?m)^\s*# ", "\n" + d.get("terms", ""))[1:]:
+        title, _, text = part.partition("\n")
+        sections.append((title.strip(), _paragraphs(text, d["designation"])))
     reply = f" by {_day(d['accept_by'])}" if d.get("accept_by") else ""
-    return f"""<div class="letter">
-<p>To,<br><b>{_e(d["name"])}</b></p>
-<p>Dear {_e(d["name"])},</p>
-<p>We are pleased to offer you an internship with <b>{org}</b>. The details are below.</p>
-<table><tbody>{table}</tbody></table>
-<p><b>Terms</b></p><ol>{terms}</ol>
-<p>Please sign and return a copy of this letter{reply} to accept. We look forward to working with you.</p>
-<div class="signs">{_signature(p)}
-<div class="sign"><div class="line"></div><b>{_e(d["name"])}</b><br>Accepted by the intern<br>Date: </div></div></div>"""
+    sections.append(("Acceptance", f"""<p>We are pleased to offer you the position of <b>{role}</b> at {org} and look
+forward to your contribution to the Foundation's technology, innovation, software, AI, and digital development
+initiatives.</p><p>Please sign and return a copy of this letter{reply} as confirmation of your acceptance.</p>"""))
+    numbered = "".join(f"<h3>{n}. {_e(title)}</h3>{text}" for n, (title, text) in enumerate(sections, 1))
+    return f"""<div class="letter offer">
+<p>To<br><b>{name}</b>{reach}</p>
+<p><b>Subject: Offer of Appointment – {role}</b></p>
+<p>Dear <b>{name}</b>,</p>
+<p>{org} is pleased to offer you the position of <b>{role}</b> with the Foundation.</p>
+{_paragraphs(d.get("summary", ""), d["designation"])}
+{numbered}
+<div class="closing"><p>For <b>{org}</b></p>{_signature(p)}</div>
+<div class="closing accept"><h3>ACCEPTANCE OF OFFER</h3>
+<p>I, <b>{name}</b>, hereby acknowledge that I have read and understood the terms of this Offer Letter and accept the
+offer for the position of <b>{role}</b> at {org}.</p>
+<p><b>Name:</b> {name}</p><p><b>Signature:</b> __________________________</p>
+<p><b>Date:</b> _______________________________</p></div></div>"""
 
 
 def _stipend_body(p: Any, d: Mapping[str, str]) -> str:

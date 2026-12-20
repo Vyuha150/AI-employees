@@ -12537,12 +12537,6 @@
                       "null"
                     ]
                   },
-                  "hours": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "issued_on": {
                     "type": [
                       "string",
@@ -12556,12 +12550,6 @@
                       "CERTIFICATE"
                     ],
                     "type": "string"
-                  },
-                  "location": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
                   },
                   "name": {
                     "type": [
@@ -12584,7 +12572,7 @@
                   "preview": {
                     "type": "boolean"
                   },
-                  "reporting_to": {
+                  "skills": {
                     "type": [
                       "string",
                       "null"
@@ -12596,7 +12584,7 @@
                       "null"
                     ]
                   },
-                  "stipend": {
+                  "summary": {
                     "type": [
                       "string",
                       "null"

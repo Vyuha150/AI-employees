@@ -352,7 +352,7 @@ def test_studio_routes(clock):
     s, body, _ = st.call("POST", "/v1/workforce/letters", user, {"employee_id": asha.employee_id, "kind": "BOND"},
                          headers=founder)
     assert s == 422, body
-    letter = {"employee_id": asha.employee_id, "kind": "OFFER_LETTER", "designation": "Intern", "stipend": "Unpaid",
+    letter = {"employee_id": asha.employee_id, "kind": "OFFER_LETTER", "designation": "Intern",
               "start_date": "2027-01-04", "end_date": "2027-03-04"}
     s, body, _ = st.call("POST", "/v1/workforce/letters", user, letter, headers=intern)
     assert s == 403, body
@@ -362,9 +362,9 @@ def test_studio_routes(clock):
     assert s == 200 and "/OL/" in body["data"]["number"], body
     lid = body["data"]["document_id"]
     s, body, _ = st.call("GET", f"/v1/workforce/letters/of/{asha.employee_id}", user, headers=founder)
-    assert [d["document_id"] for d in body["data"]["items"]] == [lid] and body["data"]["default_terms"]
+    assert [d["document_id"] for d in body["data"]["items"]] == [lid] and body["data"]["offer_text"]["terms"]
     s, body, _ = st.call("GET", f"/v1/workforce/letters/{lid}/document", user, headers=founder)
-    assert s == 200 and "Internship Offer Letter" in body["data"]["html"]
+    assert s == 200 and "Offer of Appointment" in body["data"]["html"]
     s, body, _ = st.call("POST", f"/v1/workforce/letters/{lid}/cancel", user, {}, headers=founder)
     assert s == 200 and body["data"]["cancelled"] is True
     quote = {"kind": "QUOTATION", "party_name": "GVS", "items": [{"description": "App", "quantity": "1", "rate": "500"}]}

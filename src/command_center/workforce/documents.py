@@ -185,6 +185,9 @@ def _page(p: OrgProfile, title: str, ref: str, issued: date, body: str, footer_n
   .doc .num {{ text-align: right; }} .doc .total td {{ background: #f4f4e6; font-weight: 700; font-size: 11pt; }}
   .parties {{ display: flex; justify-content: space-between; gap: 10mm; margin-bottom: 12px; }}
   .parties > div {{ overflow-wrap: anywhere; }} .facts {{ text-align: right; }} .closing {{ break-inside: avoid; }}
+  .offer h3 {{ border: 0; padding: 0; margin: 14px 0 4px; color: #111; font-size: 10.5pt; }} .offer p {{ margin: 5px 0; }}
+  .offer ul {{ margin: 4px 0; padding-left: 22px; }} .offer .accept {{ margin-top: 10mm; }}
+  .offer .accept p {{ margin: 9px 0; }} .offer td {{ vertical-align: middle; }}
   .certificate {{ text-align: center; font-size: 13pt; line-height: 1.7; padding: 4mm 6mm 0; }}
   .certificate .who {{ font-size: 25pt; font-weight: 600; margin: 6px auto; padding: 0 10mm 4px; color: {color};
                        border-bottom: 2px solid #c9c015; width: fit-content; }}
