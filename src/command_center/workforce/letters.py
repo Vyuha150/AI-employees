@@ -32,21 +32,34 @@ INTERN_KINDS = (LetterKind.OFFER_LETTER, LetterKind.STIPEND_LETTER, LetterKind.C
 TITLE = {LetterKind.OFFER_LETTER: "Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship",
          LetterKind.STIPEND_LETTER: "Stipend and Acceptance Letter"}
 TEXT_FIELDS = {"name": 120, "designation": 120, "team": 120, "work": 600, "amount": 20, "email": 200, "phone": 40,
-               "papers": 200, "summary": 3000, "skills": 3000, "duties": 4000, "terms": 15000}
+               "papers": 200, "track": 10, "summary": 3000, "skills": 3000, "duties": 4000, "terms": 15000}
 DATE_FIELDS = ("issued_on", "start_date", "end_date", "accept_by")
 REQUIRED = {
     LetterKind.OFFER_LETTER: {"name": "name", "designation": "role", "duties": "key responsibilities"},
     LetterKind.CERTIFICATE: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date"},
     LetterKind.STIPEND_LETTER: {"name": "name", "designation": "role", "amount": "monthly stipend"},
 }
-OFFER_TEXT = ("summary", "skills", "duties", "terms")
+OFFER_TEXT = ("track", "summary", "skills", "duties", "terms")
 
 
 @lru_cache(maxsize=1)
-def offer_text() -> dict[str, str]:
-    """The company's own offer letter, as the starting text of the form (config/offer_letter.yaml)."""
+def offer_roles() -> tuple[dict[str, Any], ...]:
+    """The starting text for each kind of role (config/offer_letter.yaml)."""
     raw = yaml.safe_load(read_text("config", "offer_letter.yaml"))
-    return {k: str(raw[k]).strip() for k in OFFER_TEXT}
+    return tuple({"key": r["key"], "label": r["label"], "track": r["track"], "terms": raw[f"{r['track']}_terms"],
+                  **{k: r[k] for k in ("summary", "skills", "duties")},
+                  **{k: r.get(k, []) for k in ("match", "also", "teams")}} for r in raw["roles"])
+
+
+def offer_role(designation: str | None, team: str | None = None) -> dict[str, Any]:
+    """The text that fits a role: by the words in the role, then by the team, then the general text. The form in
+    the Command Center follows the same rule (offerRoleFor)."""
+    words, group = (f" {' '.join(re.findall(r'[a-z0-9]+', (x or '').lower()))} " for x in (designation, team))
+    for field, text in (("match", words), ("also", words), ("teams", group)):
+        for r in offer_roles():
+            if any(f" {w} " in text for w in r[field]):
+                return r
+    return offer_roles()[-1]
 
 
 _lock = threading.Lock()
@@ -66,7 +79,8 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
     else:
         start |= {"email": e.email, "phone": e.phone}
     if kind is LetterKind.OFFER_LETTER:
-        start |= offer_text()
+        role = offer_role(body.get("designation") or e.role, e.team)
+        start |= {k: role[k] for k in OFFER_TEXT}
     for key, limit in TEXT_FIELDS.items():
         raw = body[key] if body.get(key) is not None else start.get(key)
         text = str(raw or "").strip()
@@ -156,7 +170,7 @@ def listing(ctx: Context, employee_id: str) -> dict[str, Any]:
     ctx.store.employees.get(employee_id)
     docs = sorted(ctx.store.letters.list(lambda d: d.employee_id == employee_id), key=lambda d: d.created_at,
                   reverse=True)
-    return {"items": docs, "offer_text": offer_text(), "signatory": get_profile(ctx).signatory_name}
+    return {"items": docs, "offer_roles": offer_roles(), "signatory": get_profile(ctx).signatory_name}
 
 
 # ---------------------------------------------------------------------------------------
@@ -183,36 +197,42 @@ def _paragraphs(text: str, role: str) -> str:
     return out + (f"<ul>{bullets}</ul>" if bullets else "")
 
 
-def _skills_table(text: str) -> str:
+def _skills_table(text: str, column: str) -> str:
     rows = ""
     for line in filter(None, (x.strip() for x in text.splitlines())):
         area, colon, detail = line.partition(":")
         rows += (f"<tr><td><b>{_e(area.strip())}</b></td><td>{_e(detail.strip())}</td></tr>" if colon
                  else f"<tr><td colspan='2'>{_e(line)}</td></tr>")
-    return (f"<table><thead><tr><th style='width:24%'>Area</th><th>Technologies / Responsibilities</th></tr></thead>"
+    return (f"<table><thead><tr><th style='width:24%'>Area</th><th>{column}</th></tr></thead>"
             f"<tbody>{rows}</tbody></table>")
 
 
 def _offer_body(p: Any, d: Mapping[str, str]) -> str:
-    """Follows the offer letter the company already uses, section by section."""
+    """Follows the offer letter the company already uses, section by section. Roles outside technology (track
+    "general") get neutral headings."""
     org, name, role = _e(p.legal_name), _e(d["name"]), _e(d["designation"])
     reach = "".join(f"<br>{k}: {_e(d[f])}" for k, f in (("Email", "email"), ("Mobile", "phone")) if d.get(f))
+    general = d.get("track") == "general"
     period = ""
     if d.get("start_date"):
         until = f" to {_day(d['end_date'])}" if d.get("end_date") else ""
         period = f"<p>Period: from {_day(d['start_date'])}{until}.</p>"
     sections = [("Designation", f"<p><b>{role}</b></p>{period}")]
     if d.get("skills"):
-        sections.append(("Technical Areas", "<p>Your role may involve working across the following technical areas:</p>"
-                         + _skills_table(d["skills"])))
+        areas, column = (("areas", "Responsibilities") if general
+                         else ("technical areas", "Technologies / Responsibilities"))
+        sections.append(("Areas of Work" if general else "Technical Areas",
+                         f"<p>Your role may involve working across the following {areas}:</p>"
+                         + _skills_table(d["skills"], column)))
     sections.append(("Key Responsibilities", _paragraphs(d["duties"], d["designation"])))
     for part in re.split(r"(?m)^\s*# ", "\n" + d.get("terms", ""))[1:]:
         title, _, text = part.partition("\n")
         sections.append((title.strip(), _paragraphs(text, d["designation"])))
     reply = f" by {_day(d['accept_by'])}" if d.get("accept_by") else ""
+    aim = ("initiatives" if general else
+           "technology, innovation, software, AI, and digital development initiatives")
     sections.append(("Acceptance", f"""<p>We are pleased to offer you the position of <b>{role}</b> at {org} and look
-forward to your contribution to the Foundation's technology, innovation, software, AI, and digital development
-initiatives.</p><p>Please sign and return a copy of this letter{reply} as confirmation of your acceptance.</p>"""))
+forward to your contribution to the Foundation's {aim}.</p><p>Please sign and return a copy of this letter{reply} as confirmation of your acceptance.</p>"""))
     numbered = "".join(f"<h3>{n}. {_e(title)}</h3>{text}" for n, (title, text) in enumerate(sections, 1))
     return f"""<div class="letter offer">
 <p>To<br><b>{name}</b>{reach}</p>

@@ -38,12 +38,12 @@ def test_offer_letter_is_numbered_stored_and_escaped(wf, asha):
     assert doc.number.endswith(f"/OL/{wf.ctx.today().year}/001")
     html = letters.render(wf.ctx, doc)
     for text in ("Asha &lt;b&gt;R", "Web developer intern", "Subject: Offer of Appointment", doc.number,
-                 "<h3>1. Designation</h3>", "<h3>2. Technical Areas</h3>", "<b>Backend Development</b>",
+                 "<h3>1. Designation</h3>", "<h3>2. Technical Areas</h3>", "<b>Frontend Development</b>",
                  "<li>complete assigned deliverables within agreed timelines.</li></ul>", "<h3>18. Termination</h3>",
                  "<h3>19. Acceptance</h3>", "ACCEPTANCE OF OFFER", "Email: asha@x.in",
                  "As Web developer intern, you will &lt;i&gt;build", "Founder &amp; Director", 'class="art-top"'):
         assert text in html
-    assert "<b>R" not in html and "DRAFT" not in html
+    assert "Asha <b>R" not in html and "DRAFT" not in html
     update_profile(wf.ctx, {"signatory_name": "A. Director", "signatory_title": "Director"}, "boss")
     assert "A. Director" in letters.render(wf.ctx, doc)
 
@@ -56,6 +56,31 @@ def test_offer_letter_sections_can_be_changed_and_renumber(wf, asha):
                  "<p>After.</p>", "<h3>4. Acceptance</h3>", "by 1 January 2099", "Period: from"):
         assert text in html
     assert "Technical Areas" not in html and "GitHub &amp; Repository" not in html
+
+
+@pytest.mark.parametrize("role, team, key", [
+    ("Full Stack & AI Application Developer", None, "full_stack"), ("AI/ML Intern", "IT", "ai"),
+    ("Web Developer Intern", "IT", "web"), ("Web Designer", "IT", "design"), ("Back-end developer", "IT", "backend"),
+    ("Software Developer", "Other", "full_stack"), ("Social Media Intern", "Marketing", "marketing"),
+    ("Influencer Marketing Intern", "Marketing", "influencer"), ("Content Writer", "Marketing", "content"),
+    ("Sales Intern", "Sales", "sales"), ("Intern", "CSR", "csr"), ("Intern", "College Club", "campus"),
+    ("HR Intern", "Other", "hr"), ("Intern", "Operations", "operations"), (None, "IT", "full_stack"),
+    ("Email maintainer", "Other", "general"), (None, None, "general")])
+def test_offer_text_is_chosen_by_role_then_team(role, team, key):
+    assert letters.offer_role(role, team)["key"] == key
+
+
+def test_every_role_prints_a_complete_letter(wf, asha):
+    assert len({r["key"] for r in letters.offer_roles()}) == len(letters.offer_roles()) == 14
+    for r in letters.offer_roles():
+        html = letters.preview(wf.ctx, asha.employee_id, OFFER, {
+            "designation": "Some Intern", **{k: r[k] for k in letters.OFFER_TEXT}})
+        assert "As Some Intern, you will be responsible" in html and "{role}" not in html
+        technical = r["track"] == "technical"
+        assert ("Technical Areas" in html) is technical and ("GitHub &amp; Repository" in html) is technical
+        assert ("<h3>19. Acceptance" if technical else "<h3>16. Acceptance") in html
+    html = letters.preview(wf.ctx, asha.employee_id, OFFER, {"designation": "Sales Intern"})      # chosen by itself
+    assert "Lead Generation" in html and "source code" not in html and "software, AI" not in html
 
 
 def test_stipend_letter_follows_the_company_wording(wf, asha):

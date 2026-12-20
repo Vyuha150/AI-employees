@@ -1,27 +1,10 @@
-# The company's own offer letter (written for a Full Stack & AI Application Developer), used as the starting
-# text of every offer letter. The founder can change all of it on each letter.
-# {role} becomes the person's role. In "skills" each line is "Area: technologies". In "terms" a line starting with
+# Starting text of the offer letters, by role. The founder can change all of it on each letter.
+# The Full Stack & AI Developer text and the technical terms are the company's own offer letter, word for word. The
+# other roles follow the same structure and were written for this app.
+# {role} becomes the person's role. In "skills" each line is "Area: details". In the terms a line starting with
 # "# " begins a numbered section and a line starting with "- " is a bullet point.
 
-summary: |-
-  Based on your technical profile and demonstrated capabilities across frontend development, backend development, databases, artificial intelligence, application development, and deployment technologies, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
-  In this role, you will contribute to the design, development, integration, deployment, maintenance, debugging, and continuous improvement of web applications, software platforms, AI-powered applications, internal technology systems, and other digital initiatives undertaken by Vyuha Innovation Foundation.
-
-skills: |-
-  Frontend Development: HTML, CSS, JavaScript, React.js, Vite, Bootstrap, Tailwind CSS, responsive UI development
-  Backend Development: Python, Flask, Node.js, Express.js, REST APIs, backend services and API development
-  Programming: Python, JavaScript, C, Java
-  Database: MongoDB, MySQL, Firebase, database integration and data management
-  AI / ML: Machine Learning fundamentals, Generative AI, LLM integration, RAG, AI-powered application development
-  Tools & Technologies: Git, GitHub, VS Code, Docker, VPS
-  Deployment: Website hosting, VPS deployment, server configuration, domain and hosting setup
-  Application Integration: API integration, authentication, debugging, database integration and application connectivity
-
-duties: |-
-  As {role}, you will be responsible for developing and maintaining frontend and backend applications, creating responsive user interfaces, developing and integrating REST APIs, working with databases, implementing authentication and application security practices, integrating AI/ML capabilities where required, developing AI-powered applications and LLM/RAG-based solutions, debugging and resolving technical issues, managing source code using Git and GitHub, deploying applications to hosting environments and VPS infrastructure, configuring servers and domains, and supporting the maintenance and improvement of deployed applications.
-  You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
-
-terms: |-
+technical_terms: |-
   # Project Responsibilities
   You may be required to work independently or as part of a multidisciplinary team involving developers, designers, project managers, researchers, students, consultants, and other technical personnel.
   You are expected to:
@@ -75,3 +58,299 @@ terms: |-
   # Termination
   The employment/engagement may be terminated in accordance with the applicable employment terms, organizational policies, and applicable law.
   Upon termination, you shall immediately cooperate with the Foundation regarding project handover, access transfer, return of organizational property, and protection of confidential information.
+
+general_terms: |-
+  # Work Responsibilities
+  You may be required to work independently or as part of a multidisciplinary team involving coordinators, designers, developers, researchers, students, volunteers, consultants, and other personnel.
+  You are expected to:
+  - understand assigned work and ask when something is unclear;
+  - complete work according to approved plans and guidelines;
+  - keep clear and accurate records of your work;
+  - check your work before it is shared outside the Foundation;
+  - represent the Foundation honestly and respectfully;
+  - protect the Foundation's accounts, documents and information; and
+  - complete assigned deliverables within agreed timelines.
+  # Nature of Appointment
+  This appointment shall be subject to the employment/engagement terms, organizational policies, project requirements, and applicable procedures of Vyuha Innovation Foundation.
+  You are expected to perform your responsibilities professionally and maintain the confidentiality and security of all Foundation and project information.
+  # Confidentiality
+  You shall maintain strict confidentiality regarding Vyuha's client information, partner information, project requirements, business information, internal systems, research, documentation, pricing, proposals, financial information, credentials, and other proprietary information.
+  You shall not disclose, copy, publish, distribute, transfer, sell, reuse, or make such information available to any unauthorized person or organization.
+  # Intellectual Property
+  All documents, content, designs, photographs, videos, presentations, reports, plans, research, data and other work product specifically created by you in the course of your authorized responsibilities for Vyuha shall be subject to the Foundation's applicable intellectual-property and assignment terms.
+  You shall cooperate with Vyuha in documenting or executing any intellectual-property assignment or related documentation reasonably required for work created for the Foundation.
+  # Credentials & Security
+  All passwords, social media accounts, email accounts, tool accounts and other credentials provided to you shall be treated as confidential and shall remain under the authorized control of Vyuha Innovation Foundation.
+  You shall not intentionally expose credentials through screenshots, documents, messaging platforms or other unauthorized locations.
+  Any suspected security incident, credential compromise, unauthorized access or accidental exposure shall be reported to the Foundation promptly.
+  # Data Protection
+  You shall use databases, user information, client information, student information and other data only for authorized Foundation purposes.
+  You shall not download, transfer, retain, sell, disclose, copy or otherwise use Foundation data for personal, freelance, commercial or unauthorized purposes.
+  # Portfolio & Public Disclosure
+  You shall not publicly disclose unpublished Vyuha projects, internal dashboards, screenshots, client information, credentials or confidential information without prior written authorization.
+  Any permitted portfolio reference shall be subject to the conditions specified by Vyuha.
+  # Handover
+  Upon completion of a project or termination of your association with the Foundation, you shall provide complete handover of all assigned work, including documents, files, contact lists, account access under your control, pending tasks and other project materials.
+  You shall reasonably cooperate with the Foundation to ensure continuity of operations.
+  # Compensation
+  Your applicable compensation, salary structure, payment schedule, benefits, reimbursements, incentives, or other financial terms shall be communicated separately and shall be governed by the applicable employment or engagement agreement issued by Vyuha Innovation Foundation.
+  # Reporting
+  You shall report to the designated leadership of Vyuha Innovation Foundation and coordinate with relevant project-management, operations, outreach, technology, and organizational teams.
+  # Professional Conduct
+  You shall perform your responsibilities with reasonable care, diligence, integrity, and professionalism and shall comply with the Foundation's applicable policies and lawful instructions.
+  # Termination
+  The employment/engagement may be terminated in accordance with the applicable employment terms, organizational policies, and applicable law.
+  Upon termination, you shall immediately cooperate with the Foundation regarding project handover, access transfer, return of organizational property, and protection of confidential information.
+
+# The first role whose "match" word is in the person's role is used; then "also"; then the team from the intern
+# sheet; then "general". "track" picks the technical or the general terms.
+roles:
+  - key: full_stack
+    label: Full Stack & AI Developer (company text)
+    track: technical
+    match: [full stack, fullstack, mern, mean stack]
+    also: [developer, programmer, software, coder]
+    teams: [it, tech, technology]
+    summary: |-
+      Based on your technical profile and demonstrated capabilities across frontend development, backend development, databases, artificial intelligence, application development, and deployment technologies, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
+      In this role, you will contribute to the design, development, integration, deployment, maintenance, debugging, and continuous improvement of web applications, software platforms, AI-powered applications, internal technology systems, and other digital initiatives undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Frontend Development: HTML, CSS, JavaScript, React.js, Vite, Bootstrap, Tailwind CSS, responsive UI development
+      Backend Development: Python, Flask, Node.js, Express.js, REST APIs, backend services and API development
+      Programming: Python, JavaScript, C, Java
+      Database: MongoDB, MySQL, Firebase, database integration and data management
+      AI / ML: Machine Learning fundamentals, Generative AI, LLM integration, RAG, AI-powered application development
+      Tools & Technologies: Git, GitHub, VS Code, Docker, VPS
+      Deployment: Website hosting, VPS deployment, server configuration, domain and hosting setup
+      Application Integration: API integration, authentication, debugging, database integration and application connectivity
+    duties: |-
+      As {role}, you will be responsible for developing and maintaining frontend and backend applications, creating responsive user interfaces, developing and integrating REST APIs, working with databases, implementing authentication and application security practices, integrating AI/ML capabilities where required, developing AI-powered applications and LLM/RAG-based solutions, debugging and resolving technical issues, managing source code using Git and GitHub, deploying applications to hosting environments and VPS infrastructure, configuring servers and domains, and supporting the maintenance and improvement of deployed applications.
+      You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
+
+  - key: ai
+    label: AI / ML Developer
+    track: technical
+    match: [ai, ml, aiml, machine learning, artificial intelligence, data science, data scientist, data analyst, llm]
+    summary: |-
+      Based on your technical profile and demonstrated capabilities in programming, data, and artificial intelligence, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
+      In this role, you will contribute to the design, development, testing, and continuous improvement of AI-powered applications, automation, intelligent assistants, and other digital initiatives undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Programming: Python, SQL, data handling libraries
+      Machine Learning: Data preparation, model training, evaluation and improvement
+      Generative AI: LLM integration, prompt design, RAG, AI assistants and automation
+      Data: Collecting, cleaning, analysing and documenting datasets
+      Backend Integration: REST APIs, connecting AI features to applications and databases
+      Tools & Technologies: Git, GitHub, VS Code, notebooks, Docker
+    duties: |-
+      As {role}, you will be responsible for preparing and analysing data, developing and testing machine learning and Generative AI features, integrating AI services into applications through APIs, building LLM/RAG-based solutions, measuring the accuracy and safety of AI results, correcting errors, managing source code using Git and GitHub, and documenting models, prompts, data sources and limitations.
+      You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
+
+  - key: design
+    label: UI/UX & Graphic Designer
+    track: general
+    match: [ui, ux, designer, design, graphic, graphics, video editor, video editing]
+    summary: |-
+      Based on your creative profile and demonstrated design capabilities, the Foundation is pleased to have you associated with its design, communication and digital innovation initiatives.
+      In this role, you will contribute to the design and continuous improvement of websites, applications, brand material, and other visual communication undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      User Interface: Screens, layouts, components and responsive designs for web and mobile
+      User Experience: User flows, wireframes, prototypes and usability improvements
+      Graphic Design: Posters, social media creatives, presentations and brochures
+      Branding: Consistent use of the Foundation's logo, colours and fonts
+      Tools: Figma, Canva, Adobe tools or equivalents
+    duties: |-
+      As {role}, you will be responsible for preparing wireframes, prototypes and final designs for websites and applications, creating graphics for campaigns, events and social media, keeping all material consistent with the Foundation's brand, improving designs based on feedback, preparing files for developers and printers, using only images, fonts and other assets that the Foundation may lawfully use, and keeping design files organised.
+      You may also be assigned additional design responsibilities based on the requirements of Vyuha's projects, products, events, institutional platforms, and client or partner requirements.
+
+  - key: backend
+    label: Backend Developer
+    track: technical
+    match: [backend, back end, api, database, devops, server]
+    summary: |-
+      Based on your technical profile and demonstrated capabilities in backend development, databases, and application development, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
+      In this role, you will contribute to the design, development, integration, deployment, maintenance, and continuous improvement of the backend services, databases, and internal technology systems undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Backend Development: Python, Node.js, Express.js, REST APIs and backend services
+      Database: MongoDB, MySQL, PostgreSQL, Firebase, database design and data management
+      Application Security: Authentication, access control, input checks and secure handling of data
+      Deployment: VPS deployment, server configuration, domain and hosting setup
+      Application Integration: API integration, payment, messaging and third-party services
+      Tools & Technologies: Git, GitHub, VS Code, Docker
+    duties: |-
+      As {role}, you will be responsible for developing and maintaining backend services and REST APIs, designing and managing databases, implementing authentication and application security practices, integrating third-party services, writing tests, debugging and resolving technical issues, improving performance, managing source code using Git and GitHub, deploying applications to hosting environments and VPS infrastructure, and supporting the maintenance and improvement of deployed applications.
+      You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
+
+  - key: web
+    label: Web / Frontend Developer
+    track: technical
+    match: [web, frontend, front end, website, react, wordpress]
+    summary: |-
+      Based on your technical profile and demonstrated capabilities in web and frontend development, the Foundation is pleased to have you associated with its technology and digital innovation initiatives.
+      In this role, you will contribute to the design, development, testing, maintenance, and continuous improvement of websites, web applications, internal dashboards, and other digital initiatives undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Frontend Development: HTML, CSS, JavaScript, React.js, Vite, Bootstrap, Tailwind CSS
+      Responsive Design: Pages that work well on mobile, tablet and desktop
+      Application Integration: Connecting pages to REST APIs, forms, login and data
+      Quality: Testing, accessibility, page speed and browser compatibility
+      Deployment: Website hosting, domain and hosting setup
+      Tools & Technologies: Git, GitHub, VS Code
+    duties: |-
+      As {role}, you will be responsible for developing and maintaining websites and web application pages, creating responsive user interfaces from approved designs, connecting pages to REST APIs, testing pages on different devices and browsers, fixing defects, improving speed and accessibility, updating website content, managing source code using Git and GitHub, and supporting the deployment and improvement of websites.
+      You may also be assigned additional technical responsibilities based on the requirements of Vyuha's projects, products, research initiatives, institutional platforms, and client or partner requirements.
+
+  - key: influencer
+    label: Influencer Board
+    track: general
+    match: [influencer, creator, content creator]
+    teams: [influencer board, influencer]
+    summary: |-
+      Based on your profile and demonstrated communication and content-creation capabilities, the Foundation is pleased to have you associated with its awareness and outreach initiatives.
+      In this role, you will contribute to building the public presence of Vyuha Innovation Foundation and to creating awareness of its programmes, projects and events.
+    skills: |-
+      Content Creation: Short videos, reels, stories, posts and event coverage
+      Collaboration: Working with creators, student communities and partner pages
+      Campaigns: Planning and supporting awareness campaigns and event promotion
+      Brand Communication: Approved messages, hashtags and brand guidelines
+      Reporting: Reach, engagement and response for each campaign
+    duties: |-
+      As {role}, you will be responsible for creating and sharing approved content about the Foundation's programmes and events, supporting collaborations with creators and partner pages, following brand and platform guidelines, clearly stating your association with the Foundation wherever a post promotes it, taking permission before publishing photographs or videos of people, responding respectfully to comments, and reporting the results of each campaign.
+      You shall not make claims, commitments or announcements on behalf of the Foundation without approval. You may also be assigned additional outreach responsibilities based on the Foundation's requirements.
+
+  - key: marketing
+    label: Marketing & Social Media
+    track: general
+    match: [marketing, social media, seo, branding, brand, advertising, ads]
+    teams: [marketing]
+    summary: |-
+      Based on your profile and demonstrated capabilities in communication and digital marketing, the Foundation is pleased to have you associated with its marketing and outreach initiatives.
+      In this role, you will contribute to the planning, execution and continuous improvement of campaigns, social media, and other communication undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Social Media: Content calendar, posts, reels, captions and community replies
+      Digital Campaigns: Campaign planning, advertisements and audience selection
+      Content & SEO: Website content, blogs and search visibility
+      Events: Promotion and coverage of programmes and events
+      Analytics: Reach, engagement, leads and campaign reports
+    duties: |-
+      As {role}, you will be responsible for planning and publishing approved content on the Foundation's social media and website, supporting advertising campaigns within the approved budget, coordinating posters and videos with the design team, promoting programmes and events, recording leads and enquiries, tracking campaign results, and suggesting improvements.
+      You shall obtain approval before publishing campaigns, spending on advertisements or making public announcements. You may also be assigned additional marketing responsibilities based on the Foundation's requirements.
+
+  - key: content
+    label: Content Writer
+    track: general
+    match: [content, writer, copywriter, editor, blogger, documentation]
+    summary: |-
+      Based on your profile and demonstrated writing and research capabilities, the Foundation is pleased to have you associated with its communication and knowledge initiatives.
+      In this role, you will contribute to the research, writing, editing and continuous improvement of content undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Writing: Website pages, blogs, social media captions, emails and brochures
+      Research: Collecting and checking facts from reliable sources
+      Editing: Grammar, clarity, structure and consistent tone
+      Documentation: Reports, proposals, guides and programme notes
+      SEO: Keywords, titles and descriptions for web content
+    duties: |-
+      As {role}, you will be responsible for researching and writing original content for the Foundation's website, social media, campaigns, proposals and reports, editing and proofreading material, checking facts and crediting sources, following the Foundation's tone and brand guidelines, revising content based on feedback, and keeping drafts and final versions organised.
+      You shall not submit copied content or unchecked AI-generated content as original work. You may also be assigned additional content responsibilities based on the Foundation's requirements.
+
+  - key: sales
+    label: Sales & Business Development
+    track: general
+    match: [sales, business development, bde, bda, telecaller, tele caller, lead generation, partnerships]
+    teams: [sales]
+    summary: |-
+      Based on your profile and demonstrated communication and relationship-building capabilities, the Foundation is pleased to have you associated with its outreach and business development initiatives.
+      In this role, you will contribute to finding, contacting and supporting institutions, clients and partners for the programmes, products and services of Vyuha Innovation Foundation.
+    skills: |-
+      Lead Generation: Finding and recording suitable institutions, clients and partners
+      Client Communication: Calls, emails, meetings and follow-ups
+      Presentations: Explaining programmes, products and services clearly
+      Proposals: Supporting quotations, proposals and agreements
+      Records & Reporting: Lead status, next steps and regular sales reports
+    duties: |-
+      As {role}, you will be responsible for identifying and contacting potential clients and partners, explaining the Foundation's programmes, products and services accurately, understanding client requirements, arranging meetings and demonstrations, following up on enquiries, supporting the preparation of quotations and proposals, respecting requests not to be contacted, and keeping complete records of every lead.
+      You shall not promise prices, discounts, timelines or results, or collect any payment, without approval from the Foundation. You may also be assigned additional responsibilities based on the Foundation's requirements.
+
+  - key: csr
+    label: CSR & Community Outreach
+    track: general
+    match: [csr, social responsibility, community, outreach, fundraising, volunteer, social work]
+    teams: [csr]
+    summary: |-
+      Based on your profile and demonstrated commitment to community work, the Foundation is pleased to have you associated with its social-impact initiatives.
+      In this role, you will contribute to the planning, coordination and reporting of community programmes and corporate social responsibility (CSR) initiatives undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Programme Support: Planning and coordinating community activities and events
+      Partner Coordination: Working with companies, institutions, volunteers and local bodies
+      Research: Community needs, eligible programmes and CSR opportunities
+      Proposals: Concept notes, presentations and project documents
+      Impact Reporting: Attendance, photographs, expenses and results of each activity
+    duties: |-
+      As {role}, you will be responsible for supporting the planning and conduct of community programmes, coordinating with volunteers, institutions and partner companies, researching CSR opportunities, preparing proposals and presentations, keeping accurate records of activities, beneficiaries and expenses, taking consent before collecting personal details or photographs, and preparing impact reports.
+      You shall treat every beneficiary with dignity and shall not collect donations or make commitments without approval from the Foundation. You may also be assigned additional responsibilities based on the Foundation's requirements.
+
+  - key: campus
+    label: College Club / Campus Ambassador
+    track: general
+    match: [college club, campus, ambassador, club, student coordinator]
+    teams: [college club]
+    summary: |-
+      Based on your profile and demonstrated leadership and communication capabilities, the Foundation is pleased to have you associated with its student and campus initiatives.
+      In this role, you will contribute to connecting students and institutions with the programmes, events and innovation activities of Vyuha Innovation Foundation.
+    skills: |-
+      Campus Outreach: Informing students about programmes, internships and events
+      Club Activities: Forming and supporting student teams and regular activities
+      Event Coordination: Workshops, competitions, registrations and attendance
+      Institution Coordination: Communication with faculty and college authorities
+      Reporting: Participation, feedback and suggestions from campus
+    duties: |-
+      As {role}, you will be responsible for representing the Foundation on campus, sharing approved information about programmes and events, forming and supporting student teams, coordinating workshops and competitions, taking the required permission from the institution, managing registrations and attendance, collecting feedback, and reporting campus activities regularly.
+      You shall follow the rules of your institution and shall not collect any fee from students without approval from the Foundation. You may also be assigned additional responsibilities based on the Foundation's requirements.
+
+  - key: hr
+    label: Human Resources
+    track: general
+    match: [hr, human resource, human resources, recruiter, recruitment, talent acquisition]
+    teams: [hr]
+    summary: |-
+      Based on your profile and demonstrated organisational and communication capabilities, the Foundation is pleased to have you associated with its people and organisational initiatives.
+      In this role, you will contribute to recruitment, onboarding, records and the overall experience of the team at Vyuha Innovation Foundation.
+    skills: |-
+      Recruitment: Job posts, screening, interview scheduling and candidate communication
+      Onboarding: Documents, introductions and orientation of new members
+      Records: Attendance, leave and member information
+      Engagement: Meetings, activities, feedback and support for members
+      Documentation: Letters, policies and HR reports
+    duties: |-
+      As {role}, you will be responsible for supporting recruitment and interviews, communicating with candidates, coordinating onboarding and orientation, maintaining accurate attendance, leave and member records, preparing letters and reports for approval, organising team activities, and directing concerns to the right person.
+      You shall treat all candidates fairly, keep personal information strictly confidential, and make no offer or commitment without approval from the Foundation. You may also be assigned additional responsibilities based on the Foundation's requirements.
+
+  - key: operations
+    label: Operations & Project Coordination
+    track: general
+    match: [operations, project manager, project coordinator, project management, coordinator, admin, administration, administrator]
+    teams: [operations]
+    summary: |-
+      Based on your profile and demonstrated organisational and coordination capabilities, the Foundation is pleased to have you associated with its operations and project initiatives.
+      In this role, you will contribute to the planning, coordination, tracking and continuous improvement of projects and day-to-day operations undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Project Coordination: Task plans, timelines, follow-ups and status updates
+      Daily Operations: Schedules, meetings, documents and vendor communication
+      Documentation: Minutes, trackers, reports and standard procedures
+      Team Support: Coordination between technology, outreach and other teams
+      Quality & Improvement: Finding delays and suggesting better ways of working
+    duties: |-
+      As {role}, you will be responsible for preparing task plans and schedules, following up on deadlines, coordinating between teams, arranging meetings and recording minutes, maintaining trackers and documents, supporting purchases and vendor communication within approved limits, reporting progress and delays promptly, and suggesting improvements to procedures.
+      You may also be assigned additional operational responsibilities based on the requirements of Vyuha's projects, events, institutional platforms, and client or partner requirements.
+
+  - key: general
+    label: Any other role (general text)
+    track: general
+    summary: |-
+      Based on your profile and demonstrated capabilities, the Foundation is pleased to have you associated with its initiatives.
+      In this role, you will contribute to the projects, programmes and continuous improvement of the work undertaken by Vyuha Innovation Foundation.
+    skills: |-
+      Assigned Work: Tasks and projects given by your reporting person
+      Coordination: Working with other teams and partners
+      Documentation: Records, files and reports of your work
+    duties: |-
+      As {role}, you will be responsible for completing the work assigned to you, coordinating with your team, keeping accurate records, reporting progress and problems promptly, and improving your work based on feedback.
+      You may also be assigned additional responsibilities based on the requirements of Vyuha's projects, programmes, and client or partner requirements.

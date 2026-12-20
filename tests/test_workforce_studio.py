@@ -362,7 +362,7 @@ def test_studio_routes(clock):
     assert s == 200 and "/OL/" in body["data"]["number"], body
     lid = body["data"]["document_id"]
     s, body, _ = st.call("GET", f"/v1/workforce/letters/of/{asha.employee_id}", user, headers=founder)
-    assert [d["document_id"] for d in body["data"]["items"]] == [lid] and body["data"]["offer_text"]["terms"]
+    assert [d["document_id"] for d in body["data"]["items"]] == [lid] and body["data"]["offer_roles"][0]["terms"]
     s, body, _ = st.call("GET", f"/v1/workforce/letters/{lid}/document", user, headers=founder)
     assert s == 200 and "Offer of Appointment" in body["data"]["html"]
     s, body, _ = st.call("POST", f"/v1/workforce/letters/{lid}/cancel", user, {}, headers=founder)

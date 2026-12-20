@@ -2314,6 +2314,12 @@ Request body:
         "null"
       ]
     },
+    "track": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "work": {
       "type": [
         "string",
