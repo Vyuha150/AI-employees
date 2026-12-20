@@ -427,3 +427,31 @@ def test_intern_review_asks_the_fast_model_first(clock):
     wf.ctx.deep_model = ModelHandle(Unused(), "deep")
     review = wf.interns.review(asha.employee_id, "boss")
     assert review.by == "gemini" and review.summary == "Reliable intern."
+
+
+def test_documents_use_the_company_letterhead_until_it_is_edited(clock):
+    from command_center.workforce.documents import _page, get_profile
+    from command_center.workforce.settings import load_settings
+    wf = make(clock, sett=load_settings(env={}))
+    p = get_profile(wf.ctx)
+    assert p.logo_data_uri.startswith("data:image/png;base64,")
+    html = _page(p, "Report", "R-1", clock(), "<p>x</p>", "note")
+    for text in ("Vyuha Innovation Foundation", "Registered Under Section 8", "CIN : U85500AP2025NPL118639",
+                 "founder@ivyuha.com", "+91 7661073573", "https://ivyuha.com/", 'class="art-top"', 'class="art-bottom"'):
+        assert text in html
+    saved = update_profile(wf.ctx, {"phone": "+91 9000000000"}, "boss")       # the rest is kept
+    assert saved.phone == "+91 9000000000" and saved.logo_data_uri == p.logo_data_uri
+    assert get_profile(wf.ctx).registration == "U85500AP2025NPL118639"
+
+
+def test_unknown_letterhead_settings_are_refused():
+    import yaml
+
+    from command_center.errors import ConfigurationError
+    from command_center.resources import read_text
+    from command_center.workforce.settings import parse_settings
+    raw = yaml.safe_load(read_text("config", "workforce.yaml"))
+    raw["letterhead"] = {"fax": "1", "logo_file": "nope.png"}
+    with pytest.raises(ConfigurationError) as e:
+        parse_settings(raw)
+    assert "letterhead.fax" in str(e.value) and "logo_file" in str(e.value)

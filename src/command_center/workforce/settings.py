@@ -16,8 +16,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 from ..errors import ConfigurationError
-from ..resources import read_text
+from ..resources import read_text, resource
 
+LETTERHEAD_KEYS = ("legal_name", "tagline", "address", "phone", "email", "website", "registration", "gst",
+                   "signatory_name", "signatory_title", "brand_color", "logo_file")
 DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
@@ -80,6 +82,7 @@ class WorkforceSettings:
     reports: ReportSettings
     templates: Mapping[str, Template] = field(default_factory=dict)
     whatsapp_enabled: bool = False          # off: nothing is sent or received on WhatsApp
+    letterhead: Mapping[str, str] = field(default_factory=dict)   # printed documents, until edited in the app
     placeholders: tuple[str, ...] = ()
     source: str = "packaged defaults"
 
@@ -151,6 +154,12 @@ def parse_settings(raw: Mapping[str, Any], source: str = "packaged defaults") ->
     )
     if outreach.call_end <= outreach.call_start:
         errors.append("outreach.call_hours: end must be after start")
+    letterhead = {str(k): str(v or "").strip() for k, v in (raw.get("letterhead") or {}).items()}
+    for k in sorted(set(letterhead) - set(LETTERHEAD_KEYS)):
+        errors.append(f"letterhead.{k}: unknown setting")
+    logo_file = letterhead.get("logo_file")
+    if logo_file and not resource("letterhead", Path(logo_file).name).is_file():
+        errors.append(f"letterhead.logo_file: {logo_file!r} is not one of the packaged logos")
     r = raw.get("reports") or {}
     holidays = set()
     for h in r.get("holidays") or ():
@@ -192,7 +201,7 @@ def parse_settings(raw: Mapping[str, Any], source: str = "packaged defaults") ->
         language=str(raw.get("language") or "en"), director=_person(contacts.get("director")),
         telecaller=_person(contacts.get("telecaller")), outreach=outreach, reports=reports, templates=templates,
         whatsapp_enabled=bool(raw.get("whatsapp_enabled", False)),
-        placeholders=tuple(raw.get("placeholders") or ()), source=source)
+        letterhead=letterhead, placeholders=tuple(raw.get("placeholders") or ()), source=source)
 
 
 def load_settings(config_dir: str | Path | None = None, env: Mapping[str, str] | None = None) -> WorkforceSettings:

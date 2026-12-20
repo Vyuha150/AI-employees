@@ -419,5 +419,5 @@ class OrgProfile:
     signatory_name: str = ""
     signatory_title: str = ""
     logo_data_uri: str = ""                      # data:image/png;base64,... (max ~300 KB)
-    brand_color: str = "#1f3a8a"
+    brand_color: str = "#212a33"
     version: int = 0

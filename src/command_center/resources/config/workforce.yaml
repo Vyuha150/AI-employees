@@ -11,6 +11,16 @@ contacts:
   director:   {name: PLACEHOLDER, phone: null, email: null}
   telecaller: {name: PLACEHOLDER, phone: null, email: null}
 
+# Printed documents (client reviews, product reports, intern summary). Can be changed in the app:
+# Client Risk Review -> Letterhead. What is saved there wins over this.
+letterhead:
+  tagline: Registered Under Section 8, Companies Act 2013
+  registration: U85500AP2025NPL118639
+  website: https://ivyuha.com/
+  phone: "+91 7661073573"
+  email: founder@ivyuha.com
+  logo_file: vyuha_logo.png
+
 # ------------------------------------------------------------------ client caller
 outreach:
   assistant_name: Aditi              # the name the AI introduces itself with; it always says it is an AI assistant

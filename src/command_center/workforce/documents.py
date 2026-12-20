@@ -1,26 +1,31 @@
 """Printable documents on the company letterhead (logo, name, address, registration, signatory).
 
 The Command Center opens the returned HTML in a new window and the browser prints it or saves it as a
-PDF. Everything is escaped; the only embedded resource is the logo as a data URI, so the page works
+PDF. The letterhead repeats on every page. Everything is escaped; the only embedded resource is the logo as a data URI, so the page works
 offline and prints exactly as shown.
 """
 
 from __future__ import annotations
 
+import base64
 import re
 import uuid
 from dataclasses import replace
 from datetime import datetime
 from html import escape
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from ..audit import EventType
 from ..errors import ValidationFailedError
+from ..resources import resource
 from .base import Context
 from .models import ClientIntake, OrgProfile, ProductStudy
 
 LOGO_MAX = 300_000
 _LOGO = re.compile(r"^data:image/(png|jpeg|jpg|svg\+xml|webp);base64,[A-Za-z0-9+/=]+$")
+DARK = "#212a33"                             # the dark shade of the letterhead
+_CIN = re.compile(r"^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$")
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 PROFILE_FIELDS = ("legal_name", "tagline", "address", "phone", "email", "website", "registration", "gst",
                   "signatory_name", "signatory_title", "logo_data_uri", "brand_color")
@@ -37,7 +42,14 @@ def get_profile(ctx: Context) -> OrgProfile:
     found = ctx.store.org_profile.find(_profile_id(ctx))
     if found is not None:
         return found
-    return OrgProfile(_profile_id(ctx), ctx.organization_id, ctx.now(), legal_name=ctx.settings.organization_name)
+    # nothing saved yet: the company details from workforce.yaml
+    details = dict(ctx.settings.letterhead)
+    logo = details.pop("logo_file", None)
+    if logo:
+        data = resource("letterhead", Path(logo).name).read_bytes()
+        details["logo_data_uri"] = "data:image/png;base64," + base64.b64encode(data).decode()
+    return replace(OrgProfile(_profile_id(ctx), ctx.organization_id, ctx.now(),
+                              legal_name=ctx.settings.organization_name), **details)
 
 
 def update_profile(ctx: Context, changes: Mapping[str, Any], actor: str) -> OrgProfile:
@@ -51,7 +63,7 @@ def update_profile(ctx: Context, changes: Mapping[str, Any], actor: str) -> OrgP
             raise ValidationFailedError("invalid logo", ["logo: PNG, JPG, SVG or WebP image under about 220 KB"])
         fields["logo_data_uri"] = logo
     if fields.get("brand_color") and not _COLOR.match(fields["brand_color"]):
-        raise ValidationFailedError("invalid colour", ["brand_color: like #1f3a8a"])
+        raise ValidationFailedError("invalid colour", ["brand_color: like #212a33"])
     current = get_profile(ctx)
     new = replace(current, **fields, updated_at=ctx.now())
     if ctx.store.org_profile.find(current.profile_id) is None:
@@ -86,12 +98,42 @@ def _table(headers: list[str], rows: list[list[Any]], widths: list[str] | None =
     return f"<table><colgroup>{cols}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+# The company letterhead, redrawn from the official one. Coordinates: A4 as 720 x 1018 units.
+def _top_art(dark: str) -> str:
+    return f"""<svg class="art-top" viewBox="0 0 720 241" aria-hidden="true">
+<polygon points="82,0 400,0 627,173" fill="#efe627"/><polygon points="235,0 400,0 575,135" fill="#c9c015"/>
+<polygon points="310,0 400,0 562,125" fill="#9ca00e"/><polygon points="389,0 720,0 720,240" fill="{dark}"/></svg>"""
+
+
+def _bottom_art(dark: str) -> str:
+    return f"""<svg class="art-bottom" viewBox="0 0 720 79" aria-hidden="true">
+<polygon points="385,46 421,34 548,79 440,79" fill="#efe627"/><polygon points="268,36 312,21 475,79 350,79" fill="#c9c015"/>
+<polygon points="90,27 165,0 388,79 200,79" fill="#9ca00e"/><polygon points="0,14 35,0 224,79 0,79" fill="{dark}"/></svg>"""
+
+
+_ICONS = {
+    "website": '<g fill="none" stroke="#222" stroke-width="1.3"><circle cx="12" cy="12" r="11"/>'
+               '<ellipse cx="12" cy="12" rx="5" ry="11"/><path d="M1 12h22M12 1v22M3 6h18M3 18h18"/></g>',
+    "phone": '<circle cx="12" cy="12" r="12" fill="#222"/><path fill="#fff" d="M8.2 5.6l1.9 3.1-1.3 1.6c.9 1.9 2.2 '
+             '3.2 4.9 4.9l1.6-1.3 3.1 1.9c-.2 1.7-1.4 2.8-3 2.7C10.4 18 6 13.6 5.5 8.6c-.1-1.6 1-2.8 2.7-3z"/>',
+    "email": '<rect x="0" y="3" width="24" height="18" fill="#222"/>'
+             '<path d="M1 4l11 9 11-9M1 20l8-9M23 20l-8-9" fill="none" stroke="#fff" stroke-width="1.3"/>',
+}
+
+
 def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, footer_note: str) -> str:
-    color = p.brand_color if _COLOR.match(p.brand_color or "") else "#1f3a8a"
+    """The letterhead repeats on every printed page: the artwork is fixed, and the head and foot of the
+    outer table keep the text clear of it."""
+    color = p.brand_color if _COLOR.match(p.brand_color or "") else DARK
     logo = f"<img class='logo' src='{p.logo_data_uri}' alt=''>" if _LOGO.match(p.logo_data_uri or "") else ""
-    contact = " | ".join(_e(x) for x in (p.phone, p.email, p.website) if x)
-    regs = " | ".join(x for x in ((f"Reg. No: {_e(p.registration)}" if p.registration else ""),
-                                  (f"GSTIN: {_e(p.gst)}" if p.gst else "")) if x)
+    cin = "CIN" if _CIN.match(p.registration or "") else "Reg. No"
+    lines = [_e(p.tagline), f"{cin} : {_e(p.registration)}" if p.registration else "",
+             f"GSTIN : {_e(p.gst)}" if p.gst else "", _e(p.address)]
+    under = "".join(f"<div>{x}</div>" for x in lines if x)
+    rows = sum(1 + len(x) // 85 for x in lines if x)
+    head_mm = 63 + 4 * max(0, rows - 3)                        # a long address pushes the text down
+    contact = "".join(f"<span class='c-{k}'><svg viewBox='0 0 24 24' aria-hidden='true'>{_ICONS[k]}</svg>{_e(v)}</span>"
+                      for k, v in (("website", p.website), ("phone", p.phone), ("email", p.email)) if v)
     sign = ""
     if p.signatory_name:
         sign = (f"<div class='sign'><div class='line'></div><b>{_e(p.signatory_name)}</b><br>"
@@ -99,44 +141,68 @@ def _page(p: OrgProfile, title: str, ref: str, issued: datetime, body: str, foot
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{_e(title)} - {_e(ref)}</title>
 <style>
-  @page {{ size: A4; margin: 16mm 14mm 18mm; }}
-  * {{ box-sizing: border-box; }}
-  body {{ font-family: "Segoe UI", Arial, sans-serif; color: #1a1a1a; font-size: 11pt; line-height: 1.45; margin: 0; }}
-  .wrap {{ max-width: 780px; margin: 0 auto; padding: 18px; }}
-  header {{ display: flex; align-items: center; gap: 16px; border-bottom: 3px solid {color}; padding-bottom: 10px; }}
-  .logo {{ max-height: 64px; max-width: 160px; }}
-  .org h1 {{ margin: 0; font-size: 18pt; color: {color}; }}
-  .org .tag {{ font-size: 9.5pt; color: #555; }}
-  .org .addr {{ font-size: 9pt; color: #444; }}
-  .meta {{ display: flex; justify-content: space-between; font-size: 9.5pt; color: #444; margin: 12px 0 4px; }}
-  h2.title {{ text-align: center; font-size: 14pt; letter-spacing: .5px; margin: 10px 0 14px; color: {color}; }}
-  h3 {{ font-size: 11.5pt; color: {color}; border-bottom: 1px solid #ddd; padding-bottom: 3px; margin: 18px 0 8px; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 9.8pt; table-layout: fixed; }}
-  th, td {{ border: 1px solid #ccc; padding: 5px 6px; vertical-align: top; text-align: left; word-wrap: break-word; }}
-  th {{ background: #f2f4f8; }}
+  @page {{ size: A4; margin: 0; }}
+  * {{ box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+  body {{ font-family: "Segoe UI", Arial, sans-serif; color: #1a1a1a; font-size: 10.5pt; line-height: 1.45; margin: 0;
+          background: #e9ebee; }}
+  .sheet {{ position: relative; width: 210mm; min-height: 297mm; margin: 16px auto; background: #fff; overflow: hidden; }}
+  .lh-top {{ position: absolute; top: 0; left: 0; width: 210mm; height: 70.5mm; }}
+  .lh-bottom {{ position: absolute; bottom: 0; left: 0; width: 210mm; height: 36mm; }}
+  .art-top {{ position: absolute; top: 0; left: 0; width: 210mm; }}
+  .art-bottom {{ position: absolute; bottom: 0; left: 0; width: 210mm; }}
+  .logo {{ position: absolute; left: 7.3mm; top: 12mm; width: 33mm; height: 33mm; object-fit: contain; }}
+  .org {{ position: absolute; left: 41mm; width: 130mm; top: 39.5mm; text-align: center; font-size: 8.5pt;
+          font-weight: 600; line-height: 1.25; color: #111; }}
+  .org h1 {{ margin: 0; font-size: 19pt; line-height: 1.15; font-weight: 600; color: #111; }}
+  .contact {{ position: absolute; left: 11mm; right: 11mm; top: 2mm; display: flex; justify-content: space-between;
+              font-size: 9.5pt; font-weight: 600; color: #222; }}
+  .contact span {{ display: flex; align-items: center; gap: 3mm; }}
+  .contact svg {{ width: 6.2mm; height: 6.2mm; }}
+  .frame {{ width: 100%; border-collapse: collapse; table-layout: fixed; }}
+  .frame > * > tr > td {{ padding: 0 14mm; }}
+  .keep-top {{ height: {head_mm}mm; }} .keep-bottom {{ height: 39mm; }}
+  .meta {{ display: flex; justify-content: space-between; font-size: 9.5pt; color: #444; margin: 0 0 4px; }}
+  h2.title {{ text-align: center; font-size: 14pt; letter-spacing: .5px; margin: 8px 0 12px; color: {color}; }}
+  h3 {{ font-size: 11.5pt; color: {color}; border-bottom: 1.5px solid #c9c015; padding-bottom: 3px; margin: 16px 0 8px; }}
+  .doc table {{ width: 100%; border-collapse: collapse; font-size: 9.5pt; table-layout: fixed; }}
+  .doc th, .doc td {{ border: 1px solid #ccc; padding: 5px 6px; vertical-align: top; text-align: left;
+                      overflow-wrap: anywhere; }}
+  .doc th {{ background: #f4f4e6; }}
+  .doc li {{ overflow-wrap: anywhere; }}
   .score {{ display: flex; gap: 14px; align-items: center; border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; }}
   .big {{ font-size: 26pt; font-weight: 700; }}
-  .pill {{ display: inline-block; padding: 2px 10px; border-radius: 12px; color: #fff; font-weight: 600; font-size: 9.5pt; }}
-  .LOW {{ background: #2e7d32; }} .MEDIUM {{ background: #ef8f00; }} .HIGH {{ background: #d84315; }}
+  .pill {{ display: inline-block; padding: 2px 8px; border-radius: 12px; color: #fff; font-weight: 600; font-size: 8.5pt;
+           white-space: nowrap; }}
+  .LOW {{ background: #2e7d32; }} .MEDIUM {{ background: #b26a00; }} .HIGH {{ background: #d84315; }}
   .CRITICAL {{ background: #b71c1c; }} .GOOD {{ background: #2e7d32; }}
   .muted {{ color: #777; }}
-  .sign {{ margin-top: 40px; width: 240px; font-size: 10pt; }}
+  .sign {{ margin-top: 40px; width: 240px; font-size: 10pt; break-inside: avoid; }}
   .sign .line {{ border-top: 1px solid #333; margin-bottom: 4px; }}
-  footer {{ margin-top: 26px; border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5pt; color: #666; }}
-  .noprint {{ text-align: right; margin-bottom: 8px; }}
-  @media print {{ .noprint {{ display: none; }} .wrap {{ padding: 0; }} h3 {{ break-after: avoid; }}
-                 tr {{ break-inside: avoid; }} }}
+  .note {{ margin-top: 22px; border-top: 1px solid #ddd; padding-top: 6px; font-size: 8.5pt; color: #666; }}
+  .noprint {{ text-align: center; padding-top: 14px; }}
+  .noprint button {{ font: inherit; font-weight: 600; padding: 8px 18px; cursor: pointer; }}
+  @media print {{
+    body {{ background: #fff; }} .noprint {{ display: none; }}
+    .sheet {{ margin: 0; min-height: 0; overflow: visible; }}
+    .lh-top, .lh-bottom {{ position: fixed; }}
+    h3 {{ break-after: avoid; }} .doc tr, .score {{ break-inside: avoid; }} .doc thead {{ display: table-header-group; }}
+  }}
 </style></head>
-<body><div class="wrap">
+<body>
 <div class="noprint"><button onclick="window.print()">Print / Save as PDF</button></div>
-<header>{logo}<div class="org"><h1>{_e(p.legal_name or "Organization")}</h1>
-<div class="tag">{_e(p.tagline)}</div><div class="addr">{_e(p.address)}</div>
-<div class="addr">{contact}</div><div class="addr">{regs}</div></div></header>
+<div class="sheet">
+<div class="lh-top">{_top_art(color)}{logo}
+<div class="org"><h1>{_e(p.legal_name or "Organization")}</h1>{under}</div></div>
+<div class="lh-bottom"><div class="contact">{contact}</div>{_bottom_art(color)}</div>
+<table class="frame"><thead><tr><td><div class="keep-top"></div></td></tr></thead>
+<tfoot><tr><td><div class="keep-bottom"></div></td></tr></tfoot>
+<tbody><tr><td><div class="doc">
 <div class="meta"><span>Ref: {_e(ref)}</span><span>Date: {issued:%d %B %Y}</span></div>
 <h2 class="title">{_e(title)}</h2>
 {body}
 {sign}
-<footer>{_e(footer_note)}</footer>
+<div class="note">{_e(footer_note)}</div>
+</div></td></tr></tbody></table>
 </div></body></html>"""
 
 
