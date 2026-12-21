@@ -19,7 +19,7 @@ from .legal import LegalService
 from .models import IntakeStatus, StudyStatus
 from .outreach import OutreachService
 from .products import ProductService
-from .reports import ReportsService, inbound_record
+from .reports import ReportsService, inbound_record, subject_day
 
 log = logging.getLogger("command_center.workforce")
 
@@ -97,7 +97,8 @@ class WorkforceService:
         handled, matched = "ignored", (None, None)
         if emp is not None and emp.active:
             matched = ("employee", emp.employee_id)
-            rep, ok = self.reports.submit(emp, text, channel.value.lower())
+            day = subject_day(subject, self.ctx.today()) if channel is Channel.EMAIL else None
+            rep, ok = self.reports.submit(emp, text, channel.value.lower(), report_date=day)
             handled = "daily_report" if ok else "not_a_report"
             if ok and channel is Channel.WHATSAPP and rep is not None:
                 self.ctx.send_whatsapp_text(sender, MessagePurpose.REPORT_ACK,

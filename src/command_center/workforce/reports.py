@@ -11,21 +11,38 @@ Daily cycle (times from workforce.yaml, in the organization's timezone):
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from ..audit import EventType
 from ..common import new_id
 from ..errors import ValidationFailedError
-from .ai import parse_report
+from .ai import ParsedReport, parse_report
 from .base import AGENT_REPORTS, Context, bullet, is_working_day, previous_working_day
 from .models import Channel, DailyReport, Employee, InboundMessage, MessagePurpose, ReportStatus
 from .settings import Person
 from .sheets import match_team, normalize_email, normalize_phone, read_employees
 
 OPEN = (ReportStatus.REQUESTED, ReportStatus.MISSING)
+_REPORT_DAY = re.compile(r"daily report for (\d{1,2} [A-Za-z]{3})\b", re.I)
+
+
+def subject_day(subject: str | None, today: date) -> date | None:
+    """The day a reply is about, from the subject of our own request ("Re: Daily report for 21 Dec")."""
+    m = _REPORT_DAY.search(subject or "")
+    if not m:
+        return None
+    for year in (today.year, today.year - 1):
+        try:
+            day = datetime.strptime(f"{m.group(1)} {year}", "%d %b %Y").date()
+        except ValueError:
+            continue
+        if timedelta(0) <= today - day <= timedelta(days=7):
+            return day
+    return None
 
 
 class ReportsService:
@@ -54,7 +71,7 @@ class ReportsService:
             else:
                 self.ctx.mutate(self.s.employees, existing.employee_id, lambda e: replace(
                     e, name=row["name"], team=row["team"], phone=row["phone"] or e.phone,
-                    email=row["email"] or e.email, is_team_lead=row["is_team_lead"], active=True,
+                    email=row["email"] or e.email, is_team_lead=row["is_team_lead"],
                     role=row.get("role") or e.role, start_date=row.get("start_date") or e.start_date,
                     end_date=row.get("end_date") or e.end_date, updated_at=self.ctx.now()))
                 updated += 1
@@ -114,6 +131,10 @@ class ReportsService:
 
         def change(e: Employee) -> Employee:
             new = replace(e, updated_at=self.ctx.now(), **fields)
+            if new.start_date and new.end_date and new.end_date < new.start_date:
+                raise ValidationFailedError("the end date is before the start date", ["end_date: before start_date"])
+            if not new.name:
+                raise ValidationFailedError("employee needs a name", ["name: required"])
             if not new.phone and not new.email:
                 raise ValidationFailedError("employee needs a phone number or email", ["phone/email: required"])
             return new
@@ -133,6 +154,14 @@ class ReportsService:
         r = self.ctx.settings.reports
         return is_working_day(day, r.working_days, r.holidays)
 
+    @staticmethod
+    def _here(emp: Employee, day: date) -> bool:
+        """Active, and the internship covers this day (open-ended when a date is not known)."""
+        return emp.active and not (emp.start_date and day < emp.start_date) and not (emp.end_date and day > emp.end_date)
+
+    def _reachable(self, emp: Employee) -> bool:
+        return bool(emp.email or (emp.phone and self.ctx.settings.whatsapp_enabled))
+
     def _report_for(self, employee_id: str, day: date) -> DailyReport | None:
         found = self.s.reports.list(lambda r: r.employee_id == employee_id and r.report_date == day)
         return found[0] if found else None
@@ -146,9 +175,12 @@ class ReportsService:
                 return None
             if not self.ctx.once(f"reports_request:{day.isoformat()}"):
                 return None
-        sent = excused = 0
-        for emp in self.s.employees.list(lambda e: e.active):
+        sent = excused = unreachable = 0
+        for emp in self.s.employees.list(lambda e: self._here(e, day)):
             if self._report_for(emp.employee_id, day) is not None:
+                continue
+            if not self._reachable(emp):        # nobody can be late for a request that never reached them
+                unreachable += 1
                 continue
             on_leave = emp.on_leave_until is not None and emp.on_leave_until >= day
             rep = DailyReport(new_id("report"), self.ctx.organization_id, emp.employee_id, day,
@@ -163,8 +195,8 @@ class ReportsService:
                         f"Please send it by {r.deadline:%I:%M %p}.", rep)
             sent += 1
         self.ctx.record(EventType.REPORT_REQUESTED, object_type="report_day", object_id=day.isoformat(),
-                        agent=AGENT_REPORTS, payload={"requested": sent, "excused": excused})
-        return {"date": day.isoformat(), "requested": sent, "excused": excused}
+                        agent=AGENT_REPORTS, payload={"requested": sent, "excused": excused, "no_email": unreachable})
+        return {"date": day.isoformat(), "requested": sent, "excused": excused, "no_email": unreachable}
 
     def send_reminders(self, *, force: bool = False) -> dict[str, Any] | None:
         now = self.ctx.now()
@@ -229,11 +261,13 @@ class ReportsService:
                                         f"{day:%d %b}:\n{bullet(names)}",
                                         {"lead_name": lead.name, "team": team, "date": f"{day:%d %b}",
                                          "names": ", ".join(names)}, agent=AGENT_REPORTS)
+        not_asked = [e.name for e in employees.values() if self._here(e, day) and not self._reachable(e)]
         body = (f"Daily reports for {day:%d %b %Y}\n"
                 f"Received: {len(submitted)} (late: {len(late)}) | Missing: {len(missing)} | "
                 f"Excused: {sum(1 for x in reports if x.status is ReportStatus.EXCUSED)}\n\n"
                 f"Missing reports:\n" + bullet([f"{e.name} ({e.team})" for e in missing])
-                + "\n\nBlockers raised:\n" + bullet([f"{n}: {b}" for n, b in blockers]))
+                + "\n\nBlockers raised:\n" + bullet([f"{n}: {b}" for n, b in blockers])
+                + ("\n\nNot asked, no email on the list:\n" + bullet(not_asked) if not_asked else ""))
         if reports:
             self.ctx.notify(self.ctx.settings.director, MessagePurpose.REPORT_ESCALATION,
                             f"Daily reports - {day:%d %b %Y}: {len(missing)} missing", body,
@@ -261,12 +295,12 @@ class ReportsService:
 
     # ------------------------------------------------------------------ incoming reports
     def submit(self, employee: Employee, text: str, channel: str, *, report_date: date | None = None,
-               actor: str | None = None) -> tuple[DailyReport | None, bool]:
-        """Record a report message. Returns (report, accepted); accepted is False when the message is
+               actor: str | None = None, parsed: ParsedReport | None = None) -> tuple[DailyReport | None, bool]:
+        """Record a report message (`parsed`: already split into done / planned / blockers). Returns (report, accepted); accepted is False when the message is
         not a work report (for example just "ok")."""
         now = self.ctx.now()
         local = self.ctx.local(now)
-        parsed = parse_report(self.ctx.model, text, employee.name, employee.team)
+        parsed = parsed or parse_report(self.ctx.model, text, employee.name, employee.team)
         if not parsed.is_report:
             return None, False
         rep = None
@@ -316,14 +350,16 @@ class ReportsService:
         return rep
 
     # ------------------------------------------------------------------ views
-    def day_view(self, day: date) -> dict[str, Any]:
-        employees = {e.employee_id: e for e in self.s.employees.list()}
-        reports = {r.employee_id: r for r in self.s.reports.list(lambda r: r.report_date == day)}
+    def day_view(self, day: date, people: list[Employee] | None = None) -> dict[str, Any]:
+        """One day for everyone, or only for `people` (a team lead's own team)."""
+        employees = {e.employee_id: e for e in (self.s.employees.list() if people is None else people)}
+        reports = {r.employee_id: r for r in self.s.reports.list(lambda r: r.report_date == day)
+                   if r.employee_id in employees}
         rows = []
         for e in sorted(employees.values(), key=lambda e: (e.team, e.name)):
-            if not e.active and e.employee_id not in reports:
+            if not self._here(e, day) and e.employee_id not in reports:
                 continue
-            rows.append({"employee": e, "report": reports.get(e.employee_id)})
+            rows.append({"employee": e, "report": reports.get(e.employee_id), "reachable": self._reachable(e)})
         counts: dict[str, int] = defaultdict(int)
         for r in reports.values():
             counts[r.status.value] += 1

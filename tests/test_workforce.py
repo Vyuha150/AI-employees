@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import hmac
 import io
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from importlib import resources
 
 import pytest
 import yaml
 
+from command_center.errors import ValidationFailedError
 from command_center.model_providers import ModelTurn, TokenUsage
 from command_center.workforce.ai import ModelHandle, classify_call, parse_report
 from command_center.workforce.base import Context
@@ -39,6 +41,7 @@ from command_center.workforce.models import (
     MessagePurpose,
     ReportStatus,
 )
+from command_center.workforce.reports import subject_day
 from command_center.workforce.service import WorkforceService
 from command_center.workforce.settings import parse_settings
 from command_center.workforce.sheets import normalize_phone, read_contacts, read_employees
@@ -655,3 +658,61 @@ def test_call_brief_follows_the_clients_language(clock):
     wf.outreach.approve(camp.campaign_id, "Director")
     brief = wf.outreach.call_brief(wf.outreach.dial_due()["call_ids"][0])["system_instruction"]
     assert "Telugu" in brief and "Introduce yourself only once" in brief
+
+
+# ------------------------------------------------------------------ found in the full intern rehearsal
+def test_repeated_people_and_bad_dates_in_a_sheet_are_reported_not_merged():
+    rows = [["Name", "Team", "Email", "Phone", "Start Date", "End Date"],
+            ["Asha", "IT", "asha@x.org", "9811111111", "21-12-2026", "08-01-2027"],
+            ["Asha Two", "IT", "ASHA@x.org", "9811111112", "", ""], ["Ben", "IT", "", "98111 11111", "", ""],
+            ["Cara", "IT", "cara@x.org", "", "08-01-2027", "21-12-2026"], ["Dev", "IT", "dev@x.org", "", "soon", ""]]
+    got = read_employees("a.xlsx", xlsx(rows))
+    assert [r["name"] for r in got.rows] == ["Asha"]
+    assert [(s["row"], s["reason"].split(": ")[1]) for s in got.skipped] == [
+        (3, "same email as row 2"), (4, "same phone number as row 2"), (5, "the end date is before the start date"),
+        (6, "start date not understood, use DD-MM-YYYY")]
+
+
+def test_reports_are_only_asked_during_the_internship_and_when_reachable(clock):
+    mail = FakeMailer()
+    wf = make(clock, mail=mail)
+    r, today = wf.reports, wf.ctx.today()
+    add = lambda name, **k: r.add_employee(name=name, team="IT", actor="a", **k)
+    add("Now", email="now@x.org", start_date=today, end_date=today)
+    add("Finished", email="old@x.org", end_date=today - timedelta(days=1))
+    add("Later", email="new@x.org", start_date=today + timedelta(days=1))
+    wf.ctx.settings = dataclasses.replace(wf.ctx.settings, whatsapp_enabled=False)
+    add("Phone only", phone="+919811111119")
+    assert r.send_requests(force=True) == {"date": today.isoformat(), "requested": 1, "excused": 0, "no_email": 1}
+    assert [m[0] for m in mail.sent] == ["now@x.org"]
+    rows = {x["employee"].name: x["reachable"] for x in r.day_view(today)["rows"]}
+    assert rows == {"Now": True, "Phone only": False}
+    assert r.escalate(force=True, day=today)["missing"] == ["Now"]
+    assert "Not asked, no email on the list:\n- Phone only" in mail.sent[-1][2]
+
+
+def test_email_reply_goes_to_the_day_in_its_subject(clock):
+    wf = make(clock, mail=FakeMailer())
+    e = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.org", actor="a")
+    first = wf.ctx.today()
+    wf.reports.send_requests(force=True)
+    clock.set(18, 0, day_offset=1)
+    wf.reports.send_requests(force=True)
+    text = "Finished the login page today. Tomorrow: write the tests."
+    wf.receive(Channel.EMAIL, "asha@x.org", text, subject=f"Re: Daily report for {first:%d %b}")
+    done = [x.report_date for x in wf.ctx.store.reports.list(lambda x: x.employee_id == e.employee_id and x.submitted_at)]
+    assert done == [first]
+    assert subject_day("Re: Daily report for 31 Dec", date(2027, 1, 2)) == date(2026, 12, 31)
+    assert subject_day("hello", first) is None and subject_day("Daily report for 31 Feb", first) is None
+
+
+def test_importing_again_does_not_bring_back_someone_who_left(clock):
+    wf = make(clock)
+    data = b"Name,Team,Email\nAsha,IT,asha@x.org\n"
+    wf.reports.import_roster("a.csv", data, "a")
+    e = wf.ctx.store.employees.list()[0]
+    wf.reports.update_employee(e.employee_id, {"active": False}, "a")
+    wf.reports.import_roster("a.csv", data, "a")
+    assert not wf.ctx.store.employees.get(e.employee_id).active
+    with pytest.raises(ValidationFailedError, match="end date"):
+        wf.reports.update_employee(e.employee_id, {"start_date": "2026-12-20", "end_date": "2026-12-01"}, "a")

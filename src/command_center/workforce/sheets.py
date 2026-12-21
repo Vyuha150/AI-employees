@@ -172,6 +172,7 @@ def read_employees(filename: str, data: bytes, known_teams: tuple[str, ...] = ()
     if "name" not in cols:
         raise ValueError("no name column found")
     res = SheetResult(columns={k: str(header[i]) for k, i in cols.items()})
+    seen: dict[str, int] = {}
     for n, row in enumerate(table[h + 1:], start=h + 2):
         if not any(c not in (None, "") for c in row):
             continue
@@ -187,13 +188,24 @@ def read_employees(filename: str, data: bytes, known_teams: tuple[str, ...] = ()
         if not phone and not email:
             res.skipped.append({"row": n, "reason": "needs a valid phone number or email"})
             continue
+        # People are matched by email or phone, so a repeat would overwrite the person above.
+        same = next(((what, seen[v]) for what, v in (("email", email), ("phone number", phone)) if v in seen), None)
+        start, end = parse_date(get("start_date")), parse_date(get("end_date"))
+        bad = next((what for what, raw, d in (("start", get("start_date"), start), ("end", get("end_date"), end))
+                    if raw not in (None, "") and str(raw).strip() and d is None), None)
+        problem = (f"{name}: same {same[0]} as row {same[1]}" if same
+                   else f"{name}: {bad} date not understood, use DD-MM-YYYY" if bad
+                   else f"{name}: the end date is before the start date" if start and end and end < start else None)
+        if problem:
+            res.skipped.append({"row": n, "reason": problem})
+            continue
+        seen.update({v: n for v in (email, phone) if v})
         lead_raw = _norm(get("is_team_lead"))
         res.rows.append({"name": name, "team": match_team(str(get("team") or ""), known_teams),
                          "phone": phone, "email": email,
                          "is_team_lead": lead_raw in ("yes", "y", "true", "1", "lead", "team lead", "head")
                          or "lead" in lead_raw or "head" in lead_raw,
-                         "role": _str_or_none(get("role")), "start_date": parse_date(get("start_date")),
-                         "end_date": parse_date(get("end_date"))})
+                         "role": _str_or_none(get("role")), "start_date": start, "end_date": end})
     return res
 
 

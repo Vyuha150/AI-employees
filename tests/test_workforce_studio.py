@@ -16,6 +16,7 @@ from command_center.workforce.interns import similar
 from command_center.workforce.legal import level, overall_score
 from command_center.workforce.models import (
     CallStatus,
+    DailyReport,
     IntakeSource,
     IntakeStatus,
     ReportStatus,
@@ -316,10 +317,39 @@ def test_studio_routes(clock):
     s, body, _ = st.call("POST", "/v1/my-work/report", user, {"done": "Built the login page\nFixed CSS",
                                                          "planned": "Signup page", "blockers": ""}, headers=intern)
     assert s == 200 and body["data"]["status"] in ("SUBMITTED", "LATE") and body["data"]["channel"] == "dashboard"
+    assert body["data"]["done"] == ["Built the login page", "Fixed CSS"] and body["data"]["parsed_by"] == "form"
+
+    # yesterday's report is missing: today's form still files today's report
+    yesterday, today = wf.ctx.today() - timedelta(days=1), wf.ctx.today()
+    ravi = wf.reports.add_employee(name="Ravi", team="CSR", email="ravi@x.in")
+    wf.ctx.store.reports.add(DailyReport("r-old", "org_a", ravi.employee_id, yesterday, ReportStatus.MISSING, wf.ctx.now()))
+    as_ravi = {**intern, "X-Acting-Email": "ravi@x.in"}
+    s, body, _ = st.call("POST", "/v1/my-work/report", user, {"done": "Called two schools", "blockers": "none"},
+                         headers=as_ravi)
+    assert s == 200 and body["data"]["report_date"] == today.isoformat() and body["data"]["blockers"] == []
+    s, _, _ = st.call("POST", "/v1/my-work/report", user, {"done": "nil"}, headers=as_ravi)
+    assert s == 422
+    lead = {"X-Acting-User": "Lead", "X-Acting-Role": "department_head", "X-Acting-Email": "lead@x.in"}
+    wf.reports.add_employee(name="Lead", team="IT", email="lead@x.in", is_team_lead=True)
+    s, body, _ = st.call("GET", "/v1/reports/day", user, headers=lead)     # a team lead sees only their own team
+    assert {r["employee"]["name"] for r in body["data"]["rows"]} == {"Asha", "Lead"} and sum(
+        body["data"]["counts"].values()) == 1
+    s, body, _ = st.call("POST", f"/v1/interns/{asha.employee_id}/tasks", user,
+                         {"title": "Too late", "due_date": yesterday.isoformat()}, headers=founder)
+    assert s == 422 and "past" in body["error"]["message"]
+    path = f"/v1/reports/employees/{ravi.employee_id}"
+    s, body, _ = st.call("PATCH", path, user, {"designation": "CSR Intern", "end_date": today.isoformat(),
+                                               "active": False}, headers=founder)
+    assert s == 200 and body["data"]["role"] == "CSR Intern" and body["data"]["end_date"] == today.isoformat()
+    assert st.call("PATCH", path, user, {"end_date": "soon"}, headers=founder)[0] == 422
+    assert st.call("GET", "/v1/my-work", user, headers=as_ravi)[0] == 403
+    names = lambda q: {r["employee"]["name"] for r in st.call("GET", "/v1/interns/overview", user, query=q, headers=founder)[1]["data"]["rows"]}
+    assert "Ravi" not in names({}) and "Ravi" in names({"left": "1"})
+
     s, body, _ = st.call("GET", "/v1/interns/overview", user, headers=intern)
     assert s == 200 and body["data"]["rows"] == []                        # interns never see evaluations
     s, body, _ = st.call("GET", "/v1/interns/overview", user, headers=founder)
-    assert body["data"]["rows"][0]["metrics"]["tasks"]["done_on_time"] == 1
+    assert next(r for r in body["data"]["rows"] if r["employee"]["name"] == "Asha")["metrics"]["tasks"]["done_on_time"] == 1
     s, body, _ = st.call("POST", f"/v1/interns/{asha.employee_id}/review", user, {}, headers=founder)
     assert s == 200 and body["data"]["by"] == "gemini"
     s, body, _ = st.call("GET", f"/v1/interns/{asha.employee_id}", user, headers=intern)

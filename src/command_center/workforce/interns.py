@@ -235,12 +235,13 @@ class InternService:
         return followed, total, slipped
 
     # ------------------------------------------------------------------ views
-    def team_overview(self, viewer: Mapping[str, Any], days: int = 14, team: str | None = None) -> dict[str, Any]:
+    def team_overview(self, viewer: Mapping[str, Any], days: int = 14, team: str | None = None,
+                      include_left: bool = False) -> dict[str, Any]:
         end = self.ctx.today()
         start = end - timedelta(days=days - 1)
         rows = []
         people = [e for e in sorted(self.visible_employees(viewer), key=lambda e: (e.team, e.name))
-                  if e.active and not (team and e.team != team)]
+                  if (e.active or include_left) and not (team and e.team != team)]
         ids = {e.employee_id for e in people}
         # one read per table for the whole team instead of three per person
         tasks: dict[str, list[InternTask]] = {}

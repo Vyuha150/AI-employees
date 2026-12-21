@@ -1,4 +1,4 @@
-"""Offer letters, stipend letters and internship certificates on the company letterhead.
+"""Offer, stipend, experience and recommendation letters and internship certificates on the letterhead.
 
 Each issued document gets a number (VIF/OL/2026/001, VIF/IC/2026/001) and is stored exactly as issued, so
 it can be printed again or checked later. A mistake is cancelled, never edited: the number stays used.
@@ -27,10 +27,17 @@ from .models import Employee, IssuedDocument, LetterKind
 from .money import in_words, inr, number
 
 CODE = {LetterKind.OFFER_LETTER: "OL", LetterKind.CERTIFICATE: "IC", LetterKind.STIPEND_LETTER: "SL",
-        LetterKind.NDA: "NDA", LetterKind.QUOTATION: "QT", LetterKind.INVOICE: "IN", LetterKind.MOU: "MOU"}
-INTERN_KINDS = (LetterKind.OFFER_LETTER, LetterKind.STIPEND_LETTER, LetterKind.CERTIFICATE)
+        LetterKind.NDA: "NDA", LetterKind.QUOTATION: "QT", LetterKind.INVOICE: "IN", LetterKind.MOU: "MOU",
+        LetterKind.EXPERIENCE: "EL", LetterKind.RECOMMENDATION: "LR", LetterKind.RECEIPT: "RC",
+        LetterKind.COMPLETION: "PC", LetterKind.MINUTES: "MM"}
+INTERN_KINDS = (LetterKind.OFFER_LETTER, LetterKind.STIPEND_LETTER, LetterKind.CERTIFICATE, LetterKind.EXPERIENCE,
+                LetterKind.RECOMMENDATION)
+SERVED = (LetterKind.CERTIFICATE, LetterKind.EXPERIENCE, LetterKind.RECOMMENDATION)     # say when and where they worked
+FINISHED = {LetterKind.CERTIFICATE: "a certificate", LetterKind.EXPERIENCE: "an experience letter"}
 TITLE = {LetterKind.OFFER_LETTER: "Offer Letter", LetterKind.CERTIFICATE: "Certificate of Internship",
-         LetterKind.STIPEND_LETTER: "Stipend and Acceptance Letter"}
+         LetterKind.STIPEND_LETTER: "Stipend and Acceptance Letter",
+         LetterKind.EXPERIENCE: "Experience and Relieving Letter",
+         LetterKind.RECOMMENDATION: "Letter of Recommendation"}
 TEXT_FIELDS = {"name": 120, "designation": 120, "team": 120, "work": 600, "amount": 20, "email": 200, "phone": 40,
                "papers": 200, "track": 10, "summary": 3000, "skills": 3000, "duties": 4000, "terms": 15000}
 DATE_FIELDS = ("issued_on", "start_date", "end_date", "accept_by")
@@ -38,6 +45,9 @@ REQUIRED = {
     LetterKind.OFFER_LETTER: {"name": "name", "designation": "role", "duties": "key responsibilities"},
     LetterKind.CERTIFICATE: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date"},
     LetterKind.STIPEND_LETTER: {"name": "name", "designation": "role", "amount": "monthly stipend"},
+    LetterKind.EXPERIENCE: {"name": "name", "designation": "role", "start_date": "start date", "end_date": "end date"},
+    LetterKind.RECOMMENDATION: {"name": "name", "designation": "role", "start_date": "start date",
+                                "summary": "why you recommend them"},
 }
 OFFER_TEXT = ("track", "summary", "skills", "duties", "terms")
 
@@ -74,7 +84,7 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
     errors: list[str] = []
     out: dict[str, str] = {}
     start: dict[str, Any] = {"name": e.name, "designation": e.role, "issued_on": ctx.today()}
-    if kind is LetterKind.CERTIFICATE:
+    if kind in SERVED:
         start |= {"team": e.team, "start_date": e.start_date, "end_date": e.end_date}
     else:
         start |= {"email": e.email, "phone": e.phone}
@@ -106,9 +116,11 @@ def _details(ctx: Context, e: Employee, kind: LetterKind, body: Mapping[str, Any
         raise ValidationFailedError("the letter is incomplete", errors)
     if out.get("end_date", "9999") < out.get("start_date", ""):
         raise ValidationFailedError("check the dates", ["the end date is before the start date"])
-    if kind is LetterKind.CERTIFICATE and out["end_date"] > ctx.today().isoformat():
-        raise ValidationFailedError("check the dates", [f"the internship ends on {_day(out['end_date'])}: a "
-                                                        "certificate can be issued from that day"])
+    if kind in FINISHED and out["end_date"] > ctx.today().isoformat():
+        raise ValidationFailedError("check the dates", [f"the internship ends on {_day(out['end_date'])}: "
+                                                        f"{FINISHED[kind]} can be issued from that day"])
+    if kind is LetterKind.RECOMMENDATION and out["start_date"] > ctx.today().isoformat():
+        raise ValidationFailedError("check the dates", ["they have not started yet"])
     if kind is LetterKind.OFFER_LETTER and out.get("accept_by", out["issued_on"]) < out["issued_on"]:
         raise ValidationFailedError("check the dates", ["the reply date is before the letter date"])
     return out
@@ -294,6 +306,39 @@ from <b>{_day(d["start_date"])}</b> to <b>{_day(d["end_date"])}</b>.</p>
 {_signature(p)}</div>"""
 
 
+def _experience_body(p: Any, d: Mapping[str, str]) -> str:
+    org, name, role = _e(p.legal_name), _e(d["name"]), _e(d["designation"])
+    team = f" in the <b>{_e(d['team'])}</b> team" if d.get("team") else ""
+    work = f"<p>During this period, their work included:</p>{_bullets(d['work'])}" if d.get("work") else ""
+    return f"""<div class="letter">
+<p><b>To whomsoever it may concern</b></p>
+<p>This is to certify that <b>{name}</b> worked with <b>{org}</b> as <b>{role}</b>{team} from
+<b>{_day(d["start_date"])}</b> to <b>{_day(d["end_date"])}</b>.</p>{work}
+<p>{name} has been relieved of their responsibilities at {org} with effect from the close of work on
+{_day(d["end_date"])}.</p>
+<p>We thank {name} for their contribution and wish them success in the future.</p>
+{_signature(p)}</div>"""
+
+
+def _recommendation_body(p: Any, d: Mapping[str, str]) -> str:
+    org, name, role = _e(p.legal_name), _e(d["name"]), _e(d["designation"])
+    team = f" in the {_e(d['team'])} team" if d.get("team") else ""
+    done = d.get("end_date") and d["end_date"] <= d["issued_on"]
+    period = (f"worked with <b>{org}</b> as <b>{role}</b>{team} from {_day(d['start_date'])} to {_day(d['end_date'])}"
+              if done else f"has been working with <b>{org}</b> as <b>{role}</b>{team} since {_day(d['start_date'])}")
+    work = f"<p>Their work included:</p>{_bullets(d['work'])}" if d.get("work") else ""
+    return f"""<div class="letter">
+<p><b>To whomsoever it may concern</b></p>
+<p>I am pleased to recommend <b>{name}</b>, who {period}.</p>{work}
+{_paragraphs(d["summary"], d["designation"])}
+<p>I recommend {name} for further studies and professional opportunities, and wish them every success.</p>
+{_signature(p)}</div>"""
+
+
+def _bullets(text: str) -> str:
+    return "<ul>" + "".join(f"<li>{_e(x)}</li>" for x in (y.strip(" -•\t") for y in text.splitlines()) if x) + "</ul>"
+
+
 def check_printable(doc: IssuedDocument) -> None:
     if doc.cancelled:
         raise InvalidTransitionError(f"{doc.number} was cancelled and cannot be printed")
@@ -303,6 +348,7 @@ def render(ctx: Context, doc: IssuedDocument) -> str:
     check_printable(doc)
     p, d = get_profile(ctx), doc.details
     body = {LetterKind.OFFER_LETTER: _offer_body, LetterKind.STIPEND_LETTER: _stipend_body,
-            LetterKind.CERTIFICATE: _certificate_body}[doc.kind](p, d)
+            LetterKind.CERTIFICATE: _certificate_body, LetterKind.EXPERIENCE: _experience_body,
+            LetterKind.RECOMMENDATION: _recommendation_body}[doc.kind](p, d)
     return _page(p, TITLE[doc.kind], doc.number, date.fromisoformat(d["issued_on"]), body, "", sign=False,
                  draft=doc.number == "DRAFT")

@@ -3526,6 +3526,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "left",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10097,7 +10105,19 @@
                   "active": {
                     "type": "boolean"
                   },
+                  "designation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "end_date": {
                     "type": [
                       "string",
                       "null"
@@ -10117,6 +10137,12 @@
                     ]
                   },
                   "phone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start_date": {
                     "type": [
                       "string",
                       "null"
@@ -10221,7 +10247,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Edit an employee (team, contact details, team lead, active, on_leave_until)",
+        "summary": "Edit an employee (role, team, dates, contact details, team lead, active, leave)",
         "tags": [
           "workforce"
         ]
@@ -11933,7 +11959,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Issued NDAs, quotations, invoices and MoUs, with the standard terms",
+        "summary": "Issued company documents, with the standard terms",
         "tags": [
           "workforce"
         ]
@@ -11947,6 +11973,30 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "absentees": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "actions": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "amount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "attendees": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "contact_name": {
                     "type": [
                       "string",
@@ -11954,6 +12004,12 @@
                     ]
                   },
                   "contact_title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "decisions": {
                     "type": [
                       "string",
                       "null"
@@ -12012,9 +12068,24 @@
                       "NDA",
                       "QUOTATION",
                       "INVOICE",
-                      "MOU"
+                      "MOU",
+                      "RECEIPT",
+                      "COMPLETION",
+                      "MINUTES"
                     ],
                     "type": "string"
+                  },
+                  "meeting_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "meeting_time": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "money": {
                     "type": [
@@ -12025,7 +12096,19 @@
                   "mutual": {
                     "type": "boolean"
                   },
+                  "next_meeting": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "our_part": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paid_on": {
                     "type": [
                       "string",
                       "null"
@@ -12049,13 +12132,31 @@
                       "null"
                     ]
                   },
+                  "pay_mode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "payment_details": {
                     "type": [
                       "string",
                       "null"
                     ]
                   },
+                  "payment_ref": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "place_of_supply": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "points": {
                     "type": [
                       "string",
                       "null"
@@ -12101,6 +12202,12 @@
                     ]
                   },
                   "valid_until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "venue": {
                     "type": [
                       "string",
                       "null"
@@ -12203,7 +12310,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Issue an NDA, quotation, invoice or MoU, or preview it as a draft",
+        "summary": "Issue a company document (see kind), or preview it as a draft",
         "tags": [
           "workforce"
         ]
@@ -12547,7 +12654,9 @@
                     "enum": [
                       "OFFER_LETTER",
                       "STIPEND_LETTER",
-                      "CERTIFICATE"
+                      "CERTIFICATE",
+                      "EXPERIENCE",
+                      "RECOMMENDATION"
                     ],
                     "type": "string"
                   },
@@ -12712,7 +12821,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Issue an offer letter, stipend letter or internship certificate, or preview it as a draft",
+        "summary": "Issue a letter or certificate for an intern (see kind), or preview it as a draft",
         "tags": [
           "workforce"
         ]
@@ -12818,7 +12927,7 @@
             "supabaseJwt": []
           }
         ],
-        "summary": "Offer letters, stipend letters and certificates of one intern",
+        "summary": "Letters and certificates of one intern",
         "tags": [
           "workforce"
         ]

@@ -277,6 +277,15 @@ def parse_report(handle: ModelHandle | None, text: str, employee_name: str, team
     return _rules_report(text)
 
 
+def form_report(done: str, planned: str, blockers: str) -> ParsedReport:
+    """The dashboard form: one item per line in three boxes."""
+    lines = lambda text: tuple(x[:300] for raw in text.splitlines() if (x := raw.strip(" -*•\t")))[:20]
+    d, p = lines(done), lines(planned)
+    b = tuple(x for x in lines(blockers) if not _NOTHING.match(x))
+    parts = [f"{head}: " + "; ".join(items) for head, items in (("Done", d), ("Next", p), ("Blocker", b)) if items]
+    return ParsedReport(bool(d) and not all(_NOTHING.match(x) for x in d), d, p, b, "\n".join(parts), "form")
+
+
 _KEYS = (r"done|completed|today|work done|tasks done|planned|plan|tomorrow|next|blockers?|issues?|problems?|"
          r"challenges?")
 _SECTION = re.compile(rf"^\s*({_KEYS})\s*[:\-]\s*(.*)$", re.I)

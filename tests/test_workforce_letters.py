@@ -134,3 +134,24 @@ def test_a_reprint_keeps_the_details_as_issued(wf, asha):
     wf.ctx.mutate(wf.ctx.store.employees, asha.employee_id, lambda e: replace(e, role="Other"))
     html = letters.render(wf.ctx, wf.ctx.store.letters.get(doc.document_id))
     assert "Web developer intern" in html and letters._day(date(2026, 1, 5)) == "5 January 2026"
+
+
+def test_experience_letter_needs_a_finished_internship(wf, asha):
+    kind = LetterKind.EXPERIENCE
+    with pytest.raises(ValidationFailedError) as e:
+        letters.preview(wf.ctx, asha.employee_id, kind, days(wf, -30, 5))
+    assert "an experience letter can be issued from that day" in str(vars(e.value))
+    doc = letters.issue(wf.ctx, asha.employee_id, kind, {**days(wf, -30, 0), "work": "- Built <the> site\nTested it"}, "boss")
+    html = letters.render(wf.ctx, doc)
+    assert "/EL/" in doc.number and "<li>Built &lt;the&gt; site</li><li>Tested it</li>" in html and "relieved" in html
+
+
+def test_recommendation_uses_the_founders_own_words(wf, asha):
+    kind = LetterKind.RECOMMENDATION
+    with pytest.raises(ValidationFailedError) as e:
+        letters.preview(wf.ctx, asha.employee_id, kind, days(wf, -30, 5))
+    assert "why you recommend them is required" in str(vars(e.value))
+    body = {"summary": "Asha is careful & quick."}
+    now = letters.preview(wf.ctx, asha.employee_id, kind, {**days(wf, -30, 5), **body})
+    assert "has been working with" in now and "careful &amp; quick" in now and "/LR/" not in now
+    assert "worked with" in letters.preview(wf.ctx, asha.employee_id, kind, {**days(wf, -30, 0), **body})

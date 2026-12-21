@@ -434,6 +434,11 @@ class LetterKind(StrEnum):
     QUOTATION = "QUOTATION"
     INVOICE = "INVOICE"
     MOU = "MOU"
+    EXPERIENCE = "EXPERIENCE"                    # experience and relieving letter
+    RECOMMENDATION = "RECOMMENDATION"
+    RECEIPT = "RECEIPT"
+    COMPLETION = "COMPLETION"                    # project completion letter
+    MINUTES = "MINUTES"
 
 
 @dataclass(frozen=True)

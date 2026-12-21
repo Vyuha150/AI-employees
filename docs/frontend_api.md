@@ -1428,7 +1428,7 @@ Request body:
 
 #### `PATCH /v1/reports/employees/{employee_id}`
 
-Edit an employee (team, contact details, team lead, active, on_leave_until)
+Edit an employee (role, team, dates, contact details, team lead, active, leave)
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -1443,7 +1443,19 @@ Request body:
     "active": {
       "type": "boolean"
     },
+    "designation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "end_date": {
       "type": [
         "string",
         "null"
@@ -1463,6 +1475,12 @@ Request body:
       ]
     },
     "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start_date": {
       "type": [
         "string",
         "null"
@@ -1611,7 +1629,7 @@ Request body:
 Every intern you may see with progress score, tasks, reports and follow-through (days, team)
 
 - Authentication: Bearer token
-- Query: `days`, `team`
+- Query: `days`, `team`, `left`
 - Response `data`: object
 - Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
 
@@ -2189,7 +2207,7 @@ Request body:
 
 #### `GET /v1/workforce/letters/of/{employee_id}`
 
-Offer letters, stipend letters and certificates of one intern
+Letters and certificates of one intern
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2197,7 +2215,7 @@ Offer letters, stipend letters and certificates of one intern
 
 #### `POST /v1/workforce/letters`
 
-Issue an offer letter, stipend letter or internship certificate, or preview it as a draft
+Issue a letter or certificate for an intern (see kind), or preview it as a draft
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2259,7 +2277,9 @@ Request body:
       "enum": [
         "OFFER_LETTER",
         "STIPEND_LETTER",
-        "CERTIFICATE"
+        "CERTIFICATE",
+        "EXPERIENCE",
+        "RECOMMENDATION"
       ],
       "type": "string"
     },
@@ -2364,7 +2384,7 @@ Request body:
 
 #### `GET /v1/workforce/documents`
 
-Issued NDAs, quotations, invoices and MoUs, with the standard terms
+Issued company documents, with the standard terms
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2372,7 +2392,7 @@ Issued NDAs, quotations, invoices and MoUs, with the standard terms
 
 #### `POST /v1/workforce/documents`
 
-Issue an NDA, quotation, invoice or MoU, or preview it as a draft
+Issue a company document (see kind), or preview it as a draft
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -2384,6 +2404,30 @@ Request body:
 {
   "additionalProperties": false,
   "properties": {
+    "absentees": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "actions": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "amount": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "attendees": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "contact_name": {
       "type": [
         "string",
@@ -2391,6 +2435,12 @@ Request body:
       ]
     },
     "contact_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "decisions": {
       "type": [
         "string",
         "null"
@@ -2449,9 +2499,24 @@ Request body:
         "NDA",
         "QUOTATION",
         "INVOICE",
-        "MOU"
+        "MOU",
+        "RECEIPT",
+        "COMPLETION",
+        "MINUTES"
       ],
       "type": "string"
+    },
+    "meeting_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "meeting_time": {
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "money": {
       "type": [
@@ -2462,7 +2527,19 @@ Request body:
     "mutual": {
       "type": "boolean"
     },
+    "next_meeting": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "our_part": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "paid_on": {
       "type": [
         "string",
         "null"
@@ -2486,13 +2563,31 @@ Request body:
         "null"
       ]
     },
+    "pay_mode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "payment_details": {
       "type": [
         "string",
         "null"
       ]
     },
+    "payment_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "place_of_supply": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "points": {
       "type": [
         "string",
         "null"
@@ -2538,6 +2633,12 @@ Request body:
       ]
     },
     "valid_until": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "venue": {
       "type": [
         "string",
         "null"

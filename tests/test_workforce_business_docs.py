@@ -105,3 +105,45 @@ def test_mou_and_the_shared_register(ctx):
     assert {r["document"].kind: r["total"] for r in rows} == {bd.MOU: None, bd.QUOTE: "125000.00"}
     with pytest.raises(InvalidTransitionError, match="cancelled"):
         bd.render(ctx, letters.cancel(ctx, doc.document_id, "boss"))
+
+
+# ------------------------------------------------------------------ receipts, completion letters, minutes
+def test_receipt_shows_the_amount_and_refuses_what_did_not_happen(ctx):
+    today = ctx.today().isoformat()
+    body = {"party_name": "GVS & Co", "amount": "1,25,000", "subject": "Website", "pay_mode": "UPI", "paid_on": today,
+            "payment_ref": "T123", "reference": "VIF/IN/26-27/001", "terms": "ignored"}
+    doc = bd.issue(ctx, bd.RECEIPT, body, "boss")
+    html = bd.render(ctx, doc)
+    assert doc.number.endswith("/RC/%s/001" % today[:4]) and "terms" not in doc.details
+    for text in ("GVS &amp; Co", "₹ 1,25,000.00", "One Lakh Twenty Five Thousand", "T123", "VIF/IN/26-27/001"):
+        assert text in html
+    assert bd.listing(ctx)["items"][0]["total"] == "125000.00"
+    assert "zero" in refused(ctx, bd.RECEIPT, {**body, "amount": "0"})
+    assert "in the future" in refused(ctx, bd.RECEIPT, {**body, "paid_on": "2099-01-01"})
+    for key in ("party_name", "amount", "subject", "pay_mode", "paid_on"):
+        assert "is required" in refused(ctx, bd.RECEIPT, {**body, key: ""})
+
+
+def test_completion_letter_lists_the_work_and_has_a_client_signature(ctx):
+    today = ctx.today().isoformat()
+    body = {"party_name": "GVS", "subject": "School <app>", "our_part": "Student app\nTraining", "end_date": today}
+    html = bd.preview(ctx, bd.COMPLETION, body)
+    for text in ("School &lt;app&gt;", "<li>Student app</li><li>Training</li>", "Work received"):
+        assert text in html
+    assert "After completion" not in html
+    assert "After completion" in bd.preview(ctx, bd.COMPLETION, {**body, "terms": "3 months support"})
+    assert "in the future" in refused(ctx, bd.COMPLETION, {**body, "end_date": "2099-01-01"})
+    assert "before the start date" in refused(ctx, bd.COMPLETION, {**body, "start_date": "2099-01-01"})
+
+
+def test_minutes_split_action_points_into_columns(ctx):
+    today = ctx.today().isoformat()
+    body = {"subject": "Weekly review", "meeting_date": today, "attendees": "Asha\nBen", "points": "Site is live",
+            "actions": "Send <list> | Asha | Friday\nBook a room", "next_meeting": "2099-01-01"}
+    html = bd.preview(ctx, bd.MINUTES, body)
+    for text in ("Asha, Ben", "<td>Send &lt;list&gt;</td><td>Asha</td><td>Friday</td>",
+                 "<td>Book a room</td><td></td><td></td>", "1 January 2099"):
+        assert text in html
+    assert "Decisions" not in html and "Agenda" not in html
+    assert "Action points" not in bd.preview(ctx, bd.MINUTES, {**body, "actions": " \n "})
+    assert "before this meeting" in refused(ctx, bd.MINUTES, {**body, "next_meeting": "2020-01-01"})

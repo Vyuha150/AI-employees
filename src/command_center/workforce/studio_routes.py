@@ -20,6 +20,7 @@ from ..http_api import OPT_STR, STR, ApiError, Ctx, Route, _paged, obj
 from .documents import (PROFILE_FIELDS, get_profile, intake_document, intern_summary_document, intern_summary_xlsx,
                         product_document, update_profile)
 from . import business_docs, letters
+from .ai import form_report
 from .models import IntakeSource, IntakeStatus, StudyStatus
 from .routes import _actor, _rows, _wf
 from .service import to_plain
@@ -62,7 +63,8 @@ def _upload(c: Ctx) -> tuple[str | None, bytes | None]:
 # ---------------------------------------------------------------------------------------
 def _overview(c: Ctx) -> Any:
     wf = _wf(c)
-    return to_plain(wf.interns.team_overview(_viewer(c), _days(c), c.query.get("team") or None))
+    return to_plain(wf.interns.team_overview(_viewer(c), _days(c), c.query.get("team") or None,
+                                             include_left=c.query.get("left") == "1"))
 
 
 def _summary(c: Ctx) -> Any:
@@ -92,6 +94,8 @@ def _review(c: Ctx) -> Any:
 
 def _assign(c: Ctx) -> Any:
     wf = _wf(c, "workforce:manage")
+    if _due(c.body["due_date"]) < wf.ctx.today():
+        raise ApiError(422, "VALIDATION_FAILED", "the due date is in the past")
     wf.interns.check_can_see(_viewer(c), c.params["employee_id"])
     return to_plain(wf.interns.assign(employee_id=c.params["employee_id"], title=c.body["title"],
                                       due_date=_due(c.body["due_date"]), actor=_actor(c),
@@ -114,6 +118,8 @@ def _me_employee(c: Ctx) -> Any:
     if me is None:
         raise ApiError(404, "NOT_FOUND", "your account is not on the intern list yet; ask your team lead to add "
                                          "your email")
+    if not me.active:
+        raise ApiError(403, "FORBIDDEN", "your internship is marked as ended; ask your team lead if this is wrong")
     return wf, me
 
 
@@ -130,16 +136,14 @@ def _me(c: Ctx) -> Any:
 
 def _me_report(c: Ctx) -> Any:
     wf, me = _me_employee(c)
-    parts = []
-    for key, head in (("done", "Done"), ("planned", "Next"), ("blockers", "Blockers")):
-        text = str(c.body.get(key) or "").strip()
-        if text:
-            items = [x.strip(" -*\t") for x in text.splitlines() if x.strip(" -*\t")]
-            parts.append(f"{head}: " + "; ".join(items))
+    # The form already separates done / next / blockers, so nothing has to be read by the AI: it saves at once.
+    parsed = form_report(*(str(c.body.get(k) or "") for k in ("done", "planned", "blockers")))
     if not c.body.get("done") or not str(c.body["done"]).strip():
         raise ValidationFailedError("tell us what you did today", ["done: required"])
-    report_date = _due(c.body["date"]) if c.body.get("date") else None
-    rep, ok = wf.reports.submit(me, "\n".join(parts), "dashboard", report_date=report_date, actor=_actor(c))
+    # "Today's report" always means today, even when an older report is still missing.
+    report_date = _due(c.body["date"]) if c.body.get("date") else wf.ctx.today()
+    rep, ok = wf.reports.submit(me, parsed.summary, "dashboard", report_date=report_date, actor=_actor(c),
+                                parsed=parsed)
     if not ok or rep is None:
         raise ValidationFailedError("the report looks empty", ["done: describe your work in a few words"])
     return to_plain(rep)
@@ -326,7 +330,7 @@ def build_studio_routes() -> list[Route]:
         # interns
         R("GET", "/v1/interns/overview", _overview,
           "Every intern you may see with progress score, tasks, reports and follow-through (days, team)", W,
-          query=("days", "team")),
+          query=("days", "team", "left")),
         R("GET", "/v1/interns/summary", _summary,
           "Progress summary of the interns you may see: printable page and Excel sheet (days, team)", W,
           query=("days", "team")),
@@ -391,9 +395,9 @@ def build_studio_routes() -> list[Route]:
         # offer letters and certificates
         R("GET", "/v1/workforce/letters/of/{employee_id}",
           lambda c: to_plain(letters.listing(_letters_wf(c).ctx, c.params["employee_id"])),
-          "Offer letters, stipend letters and certificates of one intern", W),
+          "Letters and certificates of one intern", W),
         R("POST", "/v1/workforce/letters", _letter_create,
-          "Issue an offer letter, stipend letter or internship certificate, or preview it as a draft", W,
+          "Issue a letter or certificate for an intern (see kind), or preview it as a draft", W,
           body=obj({"employee_id": STR, "kind": {"type": "string", "enum": [k.value for k in letters.INTERN_KINDS]}},
                    {"preview": {"type": "boolean"},
                     **{k: OPT_STR for k in (*letters.TEXT_FIELDS, *letters.DATE_FIELDS)}})),
@@ -403,11 +407,11 @@ def build_studio_routes() -> list[Route]:
         R("POST", "/v1/workforce/letters/{document_id}/cancel",
           lambda c: to_plain(letters.cancel(_letters_wf(c).ctx, c.params["document_id"], _actor(c))),
           "Cancel any issued document; its number is not used again", W, body=obj()),
-        # NDAs, quotations, invoices and MoUs (printed and cancelled through the letters routes above)
+        # company documents (printed and cancelled through the letters routes above)
         R("GET", "/v1/workforce/documents", lambda c: to_plain(business_docs.listing(_letters_wf(c).ctx)),
-          "Issued NDAs, quotations, invoices and MoUs, with the standard terms", W),
+          "Issued company documents, with the standard terms", W),
         R("POST", "/v1/workforce/documents", _document_create,
-          "Issue an NDA, quotation, invoice or MoU, or preview it as a draft", W,
+          "Issue a company document (see kind), or preview it as a draft", W,
           body=obj({"kind": {"type": "string", "enum": [k.value for k in business_docs.KINDS]}},
                    {"preview": {"type": "boolean"}, "mutual": {"type": "boolean"},
                     "items": {"type": "array", "items": {"type": "object"}}, "gst_percent": OPT_STR, "gst_type": OPT_STR,

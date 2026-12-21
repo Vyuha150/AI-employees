@@ -163,7 +163,10 @@ def _inbound(c: Ctx) -> Any:
 def _day(c: Ctx) -> Any:
     wf = _wf(c)
     day = _date(c.query["date"], "date") if c.query.get("date") else wf.ctx.today()
-    return to_plain(wf.reports.day_view(day))
+    from .studio_routes import _viewer
+    viewer = _viewer(c)
+    people = wf.interns.visible_employees(viewer) if viewer["role"] == "department_head" else None
+    return to_plain(wf.reports.day_view(day, people))
 
 
 def _escalate(c: Ctx) -> Any:
@@ -174,7 +177,13 @@ def _escalate(c: Ctx) -> Any:
 
 def _employee_update(c: Ctx) -> Any:
     wf = _wf(c, "workforce:manage")
-    return to_plain(wf.reports.update_employee(c.params["employee_id"], dict(c.body), _actor(c)))
+    changes = dict(c.body)
+    if "designation" in changes:             # "role" is refused in request bodies (it means the signed-in role)
+        changes["role"] = changes.pop("designation")
+    for key in ("start_date", "end_date", "on_leave_until"):
+        if changes.get(key):
+            changes[key] = _date(changes[key], key).isoformat()
+    return to_plain(wf.reports.update_employee(c.params["employee_id"], changes, _actor(c)))
 
 
 def _employee_add(c: Ctx) -> Any:
@@ -252,9 +261,10 @@ def _core_routes() -> list[Route]:
             *_file(c), _actor(c)), "Import employees from .xlsx/.csv (base64); matches by phone or email", W,
           body=obj(upload)),
         R("PATCH", "/v1/reports/employees/{employee_id}", _employee_update,
-          "Edit an employee (team, contact details, team lead, active, on_leave_until)", W,
+          "Edit an employee (role, team, dates, contact details, team lead, active, leave)", W,
           body=obj({}, {"name": STR, "team": STR, "phone": OPT_STR, "email": OPT_STR, "is_team_lead": BOOL,
-                        "active": BOOL, "on_leave_until": OPT_STR})),
+                        "active": BOOL, "on_leave_until": OPT_STR, "designation": OPT_STR,
+                        "start_date": OPT_STR, "end_date": OPT_STR})),
         R("GET", "/v1/reports/day", _day, "Every employee's report status for one date (default today)", W,
           query=("date",)),
         R("POST", "/v1/reports/inbound", _inbound,
