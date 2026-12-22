@@ -50,11 +50,13 @@ LIVE_CALL = (CallStatus.PLACED, CallStatus.IN_PROGRESS)
 
 
 INTAKE = "INTAKE"
+REFUSED_LIMIT = 3                  # this many refused calls in a row pause the lists
 INTAKE_CALL_SECONDS = 420          # requirement calls need longer than a sales call
 
 
 class OutreachService:
     intake_handler: Any = None        # set by WorkforceService: (intake_id, transcript_text) -> None
+    intake_failed: Any = None         # set by WorkforceService: (intake_id, reason) -> None
 
     def __init__(self, ctx: Context):
         self.ctx = ctx
@@ -67,16 +69,23 @@ class OutreachService:
         sheet = read_contacts(filename, data)
         if not sheet.rows:
             raise ValidationFailedError("no usable rows in the file", [f"row {x['row']}: {x['reason']}" for x in sheet.skipped[:50]])
-        blocked = {c.phone for c in self.s.contacts.list(lambda c: c.status is ContactStatus.DO_NOT_CALL)}
+        known = self._known_numbers()
+        rows, skipped = [], list(sheet.skipped)
+        for row in sheet.rows:
+            if row["phone"] in known:
+                skipped.append({"row": row["row_number"], "reason": f"{row['name']} ({row['phone']}) {known[row['phone']]}"})
+            else:
+                rows.append(row)
+        skipped.sort(key=lambda x: x["row"])
+        if not rows:
+            raise ValidationFailedError("nobody in this file can be called",
+                                        [f"row {x['row']}: {x['reason']}" for x in skipped[:50]])
         now = self.ctx.now()
         camp = Campaign(new_id("camp"), self.ctx.organization_id, name.strip()[:200], pitch.strip()[:2000], filename[:200],
                         CampaignStatus.DRAFT, actor, now, now)
         self.s.campaigns.add(camp)
-        added, skipped = 0, list(sheet.skipped)
-        for row in sheet.rows:
-            if row["phone"] in blocked:
-                skipped.append({"row": row["row_number"], "reason": f"{row['phone']} asked not to be called"})
-                continue
+        added = 0
+        for row in rows:
             self.s.contacts.add(Contact(new_id("contact"), self.ctx.organization_id, camp.campaign_id, row["row_number"],
                                         row["name"][:200], row["phone"], now, now, company=row["company"],
                                         email=row["email"], extra=row["extra"]))
@@ -87,6 +96,25 @@ class OutreachService:
                         payload={"name": camp.name, "contacts": added, "skipped": len(skipped), "file": filename},
                         new_state=camp.status)
         return {"campaign": camp, "columns": sheet.columns, "skipped_rows": skipped[:200]}
+
+    def _blocked(self, phone: str) -> bool:
+        return bool(self.s.contacts.list(lambda c: c.phone == phone and c.status is ContactStatus.DO_NOT_CALL))
+
+    def _known_numbers(self) -> dict[str, str]:
+        """Numbers a new list must not call, with the reason: asked not to be called, already a lead, or
+        still waiting in another list."""
+        camps = {c.campaign_id: c for c in self.s.campaigns.list()}
+        live = (CampaignStatus.DRAFT, CampaignStatus.RUNNING, CampaignStatus.PAUSED)
+        waiting, leads, blocked = {}, {}, {}
+        for c in self.s.contacts.list():
+            camp = camps.get(c.campaign_id)
+            if c.status is ContactStatus.DO_NOT_CALL:
+                blocked[c.phone] = "must not be called (asked not to be, or wrong number)"
+            elif c.handoff_status in (HandoffStatus.OPEN, HandoffStatus.CONTACTED, HandoffStatus.WON):
+                leads[c.phone] = "is already with the telecaller as a lead"
+            elif c.status not in FINAL and camp is not None and camp.status in live:
+                waiting[c.phone] = f"is already waiting in the list \"{camp.name}\""
+        return {**waiting, **leads, **blocked}
 
     def _set_status(self, campaign_id: str, target: CampaignStatus, actor: str, allowed: Iterable[CampaignStatus],
                     **extra: Any) -> Campaign:
@@ -112,7 +140,9 @@ class OutreachService:
         return self._set_status(campaign_id, CampaignStatus.PAUSED, actor, (CampaignStatus.RUNNING,))
 
     def resume(self, campaign_id: str, actor: str) -> Campaign:
-        return self._set_status(campaign_id, CampaignStatus.RUNNING, actor, (CampaignStatus.PAUSED,))
+        camp = self._set_status(campaign_id, CampaignStatus.RUNNING, actor, (CampaignStatus.PAUSED,))
+        self._maybe_complete(campaign_id)                 # the last call may have ended while it was paused
+        return self.s.campaigns.get(camp.campaign_id)
 
     def cancel(self, campaign_id: str, actor: str) -> Campaign:
         return self._set_status(campaign_id, CampaignStatus.CANCELLED, actor,
@@ -155,14 +185,44 @@ class OutreachService:
         if slots <= 0:
             return {"placed": 0, "reason": "daily limit reached" if left <= 0 else "maximum calls in progress"}
         placed = []
-        for contact in self.due_contacts(now)[:slots]:
+        for contact in self.due_contacts(now):
+            if len(placed) >= slots:
+                break
             call = self.place_call(contact.contact_id)
-            if call is not None:
-                placed.append(call.call_id)
+            if call is None:
+                continue
+            placed.append(call.call_id)
+            if call.status is CallStatus.FAILED and self._stop_if_refused(call.error):
+                return {"placed": len(placed), "call_ids": placed, "reason": "calling stopped: the phone line refuses calls"}
         return {"placed": len(placed), "call_ids": placed}
+
+    def _stop_if_refused(self, error: str | None) -> bool:
+        """Several calls in a row refused by the phone company means the account has a problem (no credit, KYC,
+        wrong keys). Pause the lists, so the clients' attempts are not used up, and say why."""
+        last = sorted(self.s.calls.list(lambda c: c.provider != "simulated"), key=lambda c: c.created_at)[-REFUSED_LIMIT:]
+        if len(last) < REFUSED_LIMIT or not all(c.status is CallStatus.FAILED and not c.provider_call_id for c in last):
+            return False
+        for camp in self.s.campaigns.list(lambda c: c.status is CampaignStatus.RUNNING and c.kind != INTAKE):
+            self.pause(camp.campaign_id, "system")
+        self.ctx.alert(severity="CRITICAL", category="calling", title="Calling stopped: the phone line refuses calls",
+                       description=f"{REFUSED_LIMIT} calls in a row were refused ({error or 'no reason given'}). Check the "
+                                   "balance and status of the calling account, then press Resume on the list.",
+                       agent=AGENT_CLIENT, dedupe_key=f"calls_refused:{self.ctx.today().isoformat()}")
+        return True
 
     def place_call(self, contact_id: str) -> CallAttempt | None:
         ch, o = self.ctx.channels, self.ctx.settings.outreach
+        first = self.s.contacts.get(contact_id)
+        if first.status in (ContactStatus.PENDING, ContactStatus.RETRY) and self._blocked(first.phone):
+            # Said no on a call from another list after this one was uploaded.
+            self.ctx.mutate(self.s.contacts, contact_id, lambda c: replace(
+                c, status=ContactStatus.DO_NOT_CALL, next_attempt_at=None, updated_at=self.ctx.now(),
+                summary="Not called: this number must not be called (from another list)."))
+            if self._is_intake(first):
+                self._intake_over(first, "This number asked not to be called.")
+            else:
+                self._maybe_complete(first.campaign_id)
+            return None
         claimed: dict[str, Contact] = {}
 
         def claim(c: Contact) -> Contact:
@@ -212,14 +272,22 @@ class OutreachService:
         contact = self.s.contacts.get(call.contact_id)
         if self._is_intake(contact):
             return self._intake_finished(call, contact, turns, duration_seconds)
+        # Kept first: reading it can take a while, and the stale sweep counts from the end of the call.
+        self.ctx.mutate(self.s.calls, call_id, lambda c: replace(c, transcript=turns, ended_at=c.ended_at or self.ctx.now()))
         verdict = classify_call(self.ctx.model, turns, self._pitch(contact))
         now = self.ctx.now()
-        call = self.ctx.mutate(self.s.calls, call_id, lambda c: replace(
-            c, status=CallStatus.COMPLETED, transcript=turns, ended_at=c.ended_at or now,
-            duration_seconds=duration_seconds if duration_seconds is not None else c.duration_seconds,
-            outcome=verdict.outcome, interest_reason=verdict.interest_reason, summary=verdict.summary,
-            classified_by=verdict.by))
-        self._apply(call.contact_id, call, verdict)
+        decided: list[bool] = []
+
+        def finish(c: CallAttempt) -> CallAttempt | None:
+            decided[:] = [c.outcome is not None]
+            return None if decided[0] else replace(
+                c, status=CallStatus.COMPLETED, transcript=turns, ended_at=c.ended_at or now,
+                duration_seconds=duration_seconds if duration_seconds is not None else c.duration_seconds,
+                outcome=verdict.outcome, interest_reason=verdict.interest_reason, summary=verdict.summary,
+                classified_by=verdict.by)
+        call = self.ctx.mutate(self.s.calls, call_id, finish)
+        if not decided[0]:
+            self._apply(call.contact_id, call, verdict)
         return call
 
     def call_hangup(self, call_id: str, *, plivo_status: str, duration_seconds: int | None,
@@ -245,7 +313,8 @@ class OutreachService:
     def sweep_stale(self) -> int:
         """Calls with no result after `stale_call_minutes` are closed as UNCLEAR (retried later)."""
         cutoff = self.ctx.now() - timedelta(minutes=self.ctx.settings.outreach.stale_call_minutes)
-        stale = self.s.calls.list(lambda c: c.status in LIVE_CALL and c.outcome is None and c.created_at < cutoff)
+        stale = self.s.calls.list(lambda c: c.status in LIVE_CALL and c.outcome is None
+                                 and (c.ended_at or c.created_at) < cutoff)
         for call in stale:
             call = self.ctx.mutate(self.s.calls, call.call_id, lambda c: replace(
                 c, status=CallStatus.FAILED, outcome=CallOutcome.UNCLEAR, error="no result reported",
@@ -261,6 +330,10 @@ class OutreachService:
         if not turns:
             raise ValidationFailedError("transcript is empty", ["transcript: required"])
         contact = self.s.contacts.get(contact_id)
+        if self._blocked(contact.phone):
+            raise ValidationFailedError("this number must not be called again", ["choose another contact to test with"])
+        if contact.status is ContactStatus.IN_CALL:
+            raise ValidationFailedError("a call to this client is in progress", ["try again when it ends"])
         contact = self.ctx.mutate(self.s.contacts, contact_id, lambda c: replace(
             c, attempts=c.attempts + 1, status=ContactStatus.IN_CALL, updated_at=self.ctx.now()))
         call = CallAttempt(new_id("call"), self.ctx.organization_id, contact.campaign_id, contact_id, contact.attempts,
@@ -296,6 +369,11 @@ class OutreachService:
         if v.outcome is CallOutcome.INTERESTED and contact.handoff_status is HandoffStatus.NONE:
             contact = self.hand_off(contact_id)
         if self._is_intake(contact):
+            if contact.status in FINAL:
+                self._intake_over(contact, "This is not the client's number, or they asked not to be called."
+                                  if contact.status is ContactStatus.DO_NOT_CALL else
+                                  f"The client could not be reached in {contact.attempts} calls. Ask for the call again, "
+                                  "or type what they need.")
             return contact                       # intake calls: no follow-up messages, campaign stays open
         if self._wants_followup(contact, v.outcome):
             contact = self._follow_up(contact, v.outcome)
@@ -369,20 +447,32 @@ class OutreachService:
                         payload={"note": (note or "")[:500]}, previous_state=prev, new_state=target)
         return c
 
-    def client_replied(self, contact: Contact, text: str) -> str:
-        """A client answered our WhatsApp follow-up."""
+    def client_replied(self, contact: Contact, text: str, via: str = "WhatsApp") -> str:
+        """A client answered our follow-up. Anything but a clear no goes to the telecaller."""
         v = classify_reply(self.ctx.model, text, self._pitch(contact))
         if v.outcome is CallOutcome.DO_NOT_CALL:
+            lead = contact.handoff_status in (HandoffStatus.OPEN, HandoffStatus.CONTACTED)
             self.ctx.mutate(self.s.contacts, contact.contact_id, lambda c: replace(
                 c, status=ContactStatus.DO_NOT_CALL, next_attempt_at=None, last_outcome=v.outcome,
+                handoff_status=HandoffStatus.LOST if lead else c.handoff_status,
+                handoff_note=f"Asked by {via} not to be contacted again." if lead else c.handoff_note,
                 updated_at=self.ctx.now()))
+            self._maybe_complete(contact.campaign_id)
             return "client_opt_out"
         if v.outcome is CallOutcome.INTERESTED and contact.handoff_status is HandoffStatus.NONE:
             self.ctx.mutate(self.s.contacts, contact.contact_id, lambda c: replace(
                 c, status=ContactStatus.DONE, last_outcome=v.outcome, interest_reason=v.interest_reason,
-                summary=f"Replied on WhatsApp: {text[:300]}", next_attempt_at=None, updated_at=self.ctx.now()))
+                summary=f"Replied by {via}: {text[:300]}", callback_time=v.callback_time, next_attempt_at=None, updated_at=self.ctx.now()))
             self.hand_off(contact.contact_id)
+            self._maybe_complete(contact.campaign_id)
             return "client_interested"
+        if v.outcome is not CallOutcome.NOT_INTERESTED:
+            self.ctx.notify(self.ctx.settings.telecaller, MessagePurpose.TELECALLER_HANDOFF, f"Reply from {contact.name}",
+                            f"{contact.name} ({contact.phone}) replied by {via}:\n\n{text[:1500]}\n\n"
+                            f"Before this: {contact.summary or '-'}",
+                            {"contact_name": contact.name, "phone": contact.phone, "company": contact.company or "-",
+                             "reason": "reply", "callback_time": "-", "summary": text[:300]},
+                            agent=AGENT_CLIENT, related=("contact", contact.contact_id))
         return "client_reply"
 
     def _maybe_complete(self, campaign_id: str) -> None:
@@ -462,7 +552,8 @@ How to run the call:
 
     def day_stats(self, now: datetime | None = None) -> dict[str, Any]:
         start = self.ctx.day_start(now)
-        calls = self.s.calls.list(lambda c: c.created_at >= start)
+        # A call the phone company refused was never placed.
+        calls = self.s.calls.list(lambda c: c.created_at >= start and not (c.status is CallStatus.FAILED and c.outcome is None))
         count = lambda *outs: sum(1 for c in calls if c.outcome in outs)
         contacts = {c.contact_id: c for c in self.s.contacts.list(lambda c: c.handoff_at is not None and c.handoff_at >= start)}
         interested = [{"contact_id": c.contact_id, "name": c.name, "phone": c.phone,
@@ -477,6 +568,10 @@ How to run the call:
     # ------------------------------------------------------------------ requirement calls (legal intake)
     def _is_intake(self, contact: Contact) -> bool:
         return bool(contact.extra.get("intake_id"))
+
+    def _intake_over(self, contact: Contact, reason: str) -> None:
+        if self.intake_failed is not None:
+            self.intake_failed(contact.extra["intake_id"], reason)
 
     def _intake_campaign(self) -> Campaign:
         found = sorted(self.s.campaigns.list(lambda c: c.kind == INTAKE and c.status is not CampaignStatus.CANCELLED),

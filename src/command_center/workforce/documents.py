@@ -314,7 +314,7 @@ def product_document(ctx: Context, study: ProductStudy) -> str:
 <h3>5. Add-ons to implement</h3>{_table(["Add-on", "Description", "Value", "Effort"], adds, ["20%", "40%", "28%", "12%"])}
 <h3>6. KPIs</h3>{_table(["KPI", "Target", "How to measure", "Why"], kpis, ["20%", "18%", "30%", "32%"])}
 <h3>7. Success criteria</h3>{_list(r.get("success_criteria") or [])}
-{f"<h3>Sources</h3><ul style='font-size:9pt'>{sources}</ul>" if sources else ""}
+{f"<h3>Sources</h3><ul style='font-size:9pt'>{sources}</ul>" if sources else "<p style='font-size:9pt'>Made without a live web search: check competitor names and prices before using them.</p>"}
 """
     return _page(p, "Product Viability Report", ref, ctx.local(), body,
                  "AI-assisted market research. Verify key figures before making investment decisions.")

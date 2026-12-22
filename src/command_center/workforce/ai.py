@@ -51,13 +51,16 @@ RETRY_DELAYS = (2.0, 6.0)
 CALL_TIMEOUT = 150.0            # seconds per request; a hung request is retried, then the fallback model
 
 
+SHORT_TIMEOUT = 30.0            # one call, reply or report: a few lines of text, so a slow answer is a stuck one
+
+
 def _quota_spent(exc: ModelProviderError) -> bool:
     """429 because the plan's quota is used up (retrying soon will not help), not a short burst."""
     return "429" in str(exc) and "quota" in str(exc).lower()
 
 
 def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapping[str, Any],
-              fallback: ModelHandle | None = None) -> dict | None:
+              fallback: ModelHandle | None = None, timeout: float | None = None) -> dict | None:
     """One JSON answer in the given schema, or None (callers then fall back to rules).
 
     The schema is enforced by the provider where it can (Gemini structured output) and is also spelled
@@ -72,7 +75,7 @@ def _ask_json(handle: ModelHandle | None, system: str, prompt: str, schema: Mapp
         session = ModelSession(getattr(handle.provider, "name", "model"), handle.model, handle.max_tokens,
                                handle.effort, f"{system}\n\nAnswer with one JSON object that matches this JSON "
                                f"Schema exactly (same field names):\n{json.dumps(schema)}", strict_schema=strict,
-                               timeout_seconds=CALL_TIMEOUT)
+                               timeout_seconds=timeout or CALL_TIMEOUT)
         try:
             turn = handle.provider.generate_structured(session, prompt, schema)
             break
@@ -190,7 +193,7 @@ def classify_call(handle: ModelHandle | None, turns: Sequence[Mapping[str, str]]
     if not client_said:
         return CallVerdict(CallOutcome.UNCLEAR, None, "The client did not say anything on the call.", None, "rules")
     data = _ask_json(handle, CALL_SYSTEM, f"What we offered:\n{pitch}\n\nTranscript:\n{transcript_text(turns)}",
-                     CALL_SCHEMA)
+                     CALL_SCHEMA, timeout=SHORT_TIMEOUT)
     if data is not None:
         try:
             outcome = CallOutcome(str(data["outcome"]))
@@ -215,6 +218,8 @@ def _rules_call(text: str) -> CallVerdict:
         return CallVerdict(CallOutcome.DO_NOT_CALL, None, f"Asked not to be called again. Client said: \"{snippet}\"", None, "rules")
     if _WRONG.search(text):
         return CallVerdict(CallOutcome.WRONG_NUMBER, None, f"Wrong number. Client said: \"{snippet}\"", None, "rules")
+    if re.search(r"\bnot interested\b", text, re.I):        # "not interested, the price is too high" is a no
+        return CallVerdict(CallOutcome.NOT_INTERESTED, None, f"Not interested. Client said: \"{snippet}\"", None, "rules")
     for rx, reason in ((_PRICE, InterestReason.PRICE), (_DEMO, InterestReason.DEMO), (_CALLBACK, InterestReason.CALL_BACK)):
         if rx.search(text):
             when = _WHEN.search(text) if _CALLBACK.search(text) or re.search(r"\bcall\b", text, re.I) else None
@@ -266,7 +271,7 @@ Answer with JSON only."""
 def parse_report(handle: ModelHandle | None, text: str, employee_name: str, team: str) -> ParsedReport:
     text = text.strip()
     data = _ask_json(handle, REPORT_SYSTEM, f"Employee: {employee_name} (team: {team})\nMessage:\n{text}",
-                     REPORT_SCHEMA)
+                     REPORT_SCHEMA, timeout=SHORT_TIMEOUT)
     if data is not None:
         try:
             clean = lambda k: tuple(str(x).strip()[:300] for x in (data.get(k) or []) if str(x).strip())[:20]

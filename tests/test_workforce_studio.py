@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from command_center.errors import ValidationFailedError
 from command_center.config import load_config
 from command_center.model_providers import ModelTurn, TokenUsage
 from command_center.workforce.ai import ModelHandle
@@ -514,3 +515,25 @@ def test_unknown_letterhead_settings_are_refused():
     with pytest.raises(ConfigurationError) as e:
         parse_settings(raw)
     assert "letterhead.fax" in str(e.value) and "logo_file" in str(e.value)
+
+
+def test_intake_call_that_never_connects_ends_with_a_reason(clock):
+    wf = ai_service(clock, tel=FakeTelephony())
+    it = wf.legal.create(client_name="Mr Rao", source="AI_CALL", actor="boss", phone="98480 11111")
+    with pytest.raises(ValidationFailedError) as e:                    # one waiting call per number
+        wf.legal.create(client_name="Mr Rao", source="AI_CALL", actor="boss", phone="98480 11111")
+    assert "already waiting" in str(vars(e.value))
+    for _ in range(wf.ctx.settings.outreach.max_attempts):
+        call = wf.outreach.place_call(it.contact_id)
+        wf.outreach.call_hangup(call.call_id, plivo_status="no-answer", duration_seconds=0, hangup_cause=None)
+    done = wf.ctx.store.intakes.get(it.intake_id)
+    assert done.status is IntakeStatus.FAILED and "could not be reached in 3 calls" in done.error
+    again = wf.legal.create(client_name="Mr Rao", source="AI_CALL", actor="boss", phone="98480 11111")
+    assert again.status is IntakeStatus.AWAITING_CALL
+
+
+def test_an_empty_file_is_not_reviewed(clock):
+    wf = ai_service(clock)
+    with pytest.raises(ValidationFailedError):
+        wf.legal.create(client_name="T", source="UPLOAD", actor="a", file_name="a.txt", file_data=b"   ")
+    assert not wf.ctx.store.intakes.list()

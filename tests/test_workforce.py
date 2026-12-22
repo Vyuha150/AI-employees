@@ -716,3 +716,167 @@ def test_importing_again_does_not_bring_back_someone_who_left(clock):
     assert not wf.ctx.store.employees.get(e.employee_id).active
     with pytest.raises(ValidationFailedError, match="end date"):
         wf.reports.update_employee(e.employee_id, {"start_date": "2026-12-20", "end_date": "2026-12-01"}, "a")
+
+
+# ------------------------------------------------------------------ problems found in the client rehearsal
+class RefusingTelephony(FakeTelephony):
+    def place_call(self, **kw) -> SendResult:
+        self.placed.append(kw)
+        return SendResult(False, error="insufficient balance")
+
+
+def client_list(wf, name, rows, approve=True):
+    data = ("Name,Phone,Email\n" + "\n".join(rows)).encode()
+    out = wf.outreach.create_campaign(name=name, pitch="", filename="l.csv", data=data, actor="a")
+    if approve:
+        wf.outreach.approve(out["campaign"].campaign_id, "a")
+    return out
+
+
+def contacts_of(wf, out):
+    cid = out["campaign"].campaign_id
+    return sorted(wf.ctx.store.contacts.list(lambda c: c.campaign_id == cid), key=lambda c: c.row_number)
+
+
+def status_of(wf, out):
+    return wf.ctx.store.campaigns.get(out["campaign"].campaign_id).status
+
+
+def test_client_sheet_accepts_real_office_files():
+    two = read_contacts("c.csv", b"Name;Phone\nRavi;98480 11111 / 98480 22222\nSita;9848033333 or 12\n").rows
+    assert [r["phone"] for r in two] == ["+919848011111", "+919848033333"]
+    assert two[0]["extra"] == {"Other phone": "+919848022222"} and two[1]["extra"] == {}
+    assert read_contacts("c.csv", "Name\tPhone\nRavi\t9848011111\n".encode("utf-16")).rows[0]["name"] == "Ravi"
+    with pytest.raises(ValueError, match="could not be opened"):
+        read_contacts("c.xlsx", b"not really excel")
+
+
+def test_a_number_that_said_stop_is_not_called_from_another_list(clock):
+    tel = FakeTelephony()
+    wf = make(clock, tel=tel)
+    a = client_list(wf, "A", ["Ravi,9848011111,", "Sita,9848022222,"])
+    b = client_list(wf, "B", ["Mohan,9848033333,"])
+    # The same person is in list B from before the check at upload existed.
+    ravi_b = replace(contacts_of(wf, b)[0], contact_id="old", phone="+919848011111")
+    wf.ctx.store.contacts.add(ravi_b)
+    wf.outreach.simulate_call(contacts_of(wf, a)[0].contact_id, "Client: do not call me again", "a")
+    for _ in range(3):
+        wf.outreach.dial_due()
+        for c in wf.ctx.store.calls.list(lambda c: c.outcome is None and c.provider == "plivo"):
+            wf.outreach.call_finished(c.call_id, [{"role": "client", "text": "not interested"}])
+    assert sorted(p["to"] for p in tel.placed) == ["+919848022222", "+919848033333"]
+    assert wf.ctx.store.contacts.get("old").status is ContactStatus.DO_NOT_CALL
+    assert status_of(wf, b) is CampaignStatus.COMPLETED
+    with pytest.raises(ValidationFailedError):
+        wf.outreach.simulate_call("old", "Client: what is the price?", "a")
+
+
+def test_a_new_list_leaves_out_leads_waiting_and_blocked_people(clock):
+    wf = make(clock)
+    a = client_list(wf, "Schools", ["Ravi,9848011111,", "Sita,9848022222,", "Stop,9848033333,"])
+    ravi, _, stop = contacts_of(wf, a)
+    wf.outreach.simulate_call(ravi.contact_id, "Client: what is the price?", "a")
+    wf.outreach.simulate_call(stop.contact_id, "Client: stop calling me", "a")
+    rows = ["Ravi,9848011111,", "Sita,9848022222,", "Stop,9848033333,"]
+    b = client_list(wf, "B", [*rows, "New,9848044444,"])
+    assert [c.name for c in contacts_of(wf, b)] == ["New"]
+    reasons = [x["reason"] for x in b["skipped_rows"]]
+    assert "already with the telecaller" in reasons[0] and 'waiting in the list "Schools"' in reasons[1]
+    assert "must not be called" in reasons[2]
+    with pytest.raises(ValidationFailedError, match="nobody in this file"):
+        client_list(wf, "C", rows)
+    wf.outreach.cancel(a["campaign"].campaign_id, "a")               # a cancelled list no longer holds its people
+    assert [c.name for c in contacts_of(wf, client_list(wf, "D", rows))] == ["Sita"]
+
+
+def test_refused_calls_pause_the_lists_instead_of_using_up_attempts(clock):
+    tel = RefusingTelephony()
+    wf = make(clock, tel=tel)
+    a = client_list(wf, "A", [f"P{n},98480111{n:02d}," for n in range(8)])
+    wf.outreach.dial_due()
+    out = wf.outreach.dial_due()
+    assert "refuses calls" in out["reason"] and status_of(wf, a) is CampaignStatus.PAUSED
+    assert len(tel.placed) == 3 and wf.outreach.dial_due()["placed"] == 0
+    assert sum(c.status is ContactStatus.PENDING for c in contacts_of(wf, a)) == 5
+    assert wf.outreach.day_stats()["calls"] == 0
+
+
+def test_a_list_paused_during_its_last_call_completes_on_resume(clock):
+    wf = make(clock, tel=FakeTelephony())
+    a = client_list(wf, "A", ["Ravi,9848011111,"])
+    wf.outreach.dial_due()
+    wf.outreach.pause(a["campaign"].campaign_id, "a")
+    call = wf.ctx.store.calls.list()[0]
+    wf.outreach.call_finished(call.call_id, [{"role": "client", "text": "not interested"}])
+    assert status_of(wf, a) is CampaignStatus.PAUSED
+    assert wf.outreach.resume(a["campaign"].campaign_id, "a").status is CampaignStatus.COMPLETED
+
+
+def test_client_email_replies_reach_the_telecaller(clock):
+    mail = FakeMailer()
+    sett = dataclasses.replace(settings(), whatsapp_enabled=False)
+    wf = make(clock, mail=mail, sett=sett)
+    a = client_list(wf, "A", ["Ravi,9848011111,Ravi@Acme.in", "Sita,9848022222,sita@b.in", "Tara,9848033333,tara@c.in"])
+    ravi, sita, tara = contacts_of(wf, a)
+    wf.outreach.simulate_call(ravi.contact_id, "Client: what is the price?", "a")
+    wf.outreach.simulate_call(sita.contact_id, "Client: not interested", "a")
+    mail.sent.clear()
+    assert wf.receive(Channel.EMAIL, "ravi@acme.in", "Please ring my office line")["handled_as"] == "client_reply"
+    assert mail.sent[0][:2] == ("telecaller@example.org", "Reply from Ravi") and "office line" in mail.sent[0][2]
+    assert wf.receive(Channel.EMAIL, "sita@b.in", "Actually, what is the price?")["handled_as"] == "client_interested"
+    assert "Replied by email" in wf.ctx.store.contacts.get(sita.contact_id).summary
+    assert wf.receive(Channel.EMAIL, "tara@c.in", "Do not call me")["handled_as"] == "client_opt_out"
+    assert wf.ctx.store.contacts.get(tara.contact_id).status is ContactStatus.DO_NOT_CALL
+    assert status_of(wf, a) is CampaignStatus.COMPLETED                # nobody is left to call
+    wf.receive(Channel.EMAIL, "ravi@acme.in", "Stop calling me")
+    assert wf.ctx.store.contacts.get(ravi.contact_id).handoff_status.value == "LOST"
+    assert wf.receive(Channel.EMAIL, "stranger@x.in", "hello")["handled_as"] == "ignored"
+
+
+def test_a_slow_reading_of_the_call_is_not_swept_away(clock, monkeypatch):
+    wf = make(clock, tel=FakeTelephony())
+    a = client_list(wf, "A", ["Ravi,9848011111,"])
+    wf.outreach.dial_due()
+    call = wf.ctx.store.calls.list()[0]
+    clock.now += timedelta(minutes=14)
+    import command_center.workforce.outreach as outreach
+
+    def slow(model, turns, pitch):
+        clock.now += timedelta(minutes=5)
+        assert wf.outreach.sweep_stale() == 0                          # counted from the end of the call
+        clock.now += timedelta(minutes=11)
+        assert wf.outreach.sweep_stale() == 1                          # really lost: decided once
+        return classify_call(model, turns, pitch)
+    monkeypatch.setattr(outreach, "classify_call", slow)
+    done = wf.outreach.call_finished(call.call_id, [{"role": "client", "text": "what is the price?"}])
+    assert done.outcome is CallOutcome.UNCLEAR and done.transcript
+    assert contacts_of(wf, a)[0].status is ContactStatus.RETRY
+
+
+def test_not_interested_wins_over_the_word_price():
+    v = classify_call(None, [{"role": "client", "text": "I am not interested, the price is too high"}], "")
+    assert v.outcome is CallOutcome.NOT_INTERESTED
+
+
+def test_a_stuck_email_does_not_hold_up_calls(clock, monkeypatch):
+    import threading
+
+    import command_center.workforce.service as service
+    monkeypatch.setattr(service, "EMAIL_WAIT_SECONDS", 0.05)
+    free, read = threading.Event(), []
+
+    class SlowInbox:
+        def fetch_unseen(self, limit=50):
+            free.wait(10)
+            read.append(1)
+            return []
+    tel = FakeTelephony()
+    wf = make(clock, tel=tel)
+    wf.ctx.channels.inbox = SlowInbox()
+    assert wf.tick()["email_inbox"] == {"reading": True}
+    client_list(wf, "A", ["Ravi,9848011111,"])
+    out = wf.tick()                                                    # still reading: calls go on
+    assert out["dial"]["placed"] == 1 and out["email_inbox"] == {"reading": True} and not read
+    free.set()
+    assert wf._email_lock.acquire(timeout=5) and read == [1]
+    wf._email_lock.release()

@@ -78,6 +78,15 @@ def normalize_phone(raw: Any, default_country: str = "91") -> str | None:
     return None
 
 
+def first_phone(raw: Any) -> tuple[str | None, str | None]:
+    """A phone cell may hold two numbers ("98480 11111 / 98480 22222"): the first valid one, then the other."""
+    whole = normalize_phone(raw)
+    if whole or raw is None:
+        return whole, None
+    found = [p for p in map(normalize_phone, re.split(r"[/,;&|\n]|\bor\b", str(raw))) if p]
+    return (found[0] if found else None), next((p for p in found if p != found[0]), None)
+
+
 def normalize_email(raw: Any) -> str | None:
     s = str(raw or "").strip().lower()
     return s if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", s) else None
@@ -86,11 +95,17 @@ def normalize_email(raw: Any) -> str | None:
 def _read_table(filename: str, data: bytes) -> list[list[Any]]:
     name = filename.lower()
     if name.endswith(".csv"):
-        text = data.decode("utf-8-sig", errors="replace")
-        return [row for row in csv.reader(io.StringIO(text))]
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+        head = "\n".join(text.splitlines()[:10])
+        sep = max(",;\t", key=head.count)               # Excel saves with ; or tabs on some computers
+        return [row for row in csv.reader(io.StringIO(text), delimiter=sep)]
     if name.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        try:
+            wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except Exception:                                # damaged, password-protected or not really .xlsx
+            raise ValueError("the file could not be opened: remove any password, save it again as .xlsx and "
+                             "upload that") from None
         ws = wb.worksheets[0]
         rows = [list(r) for r in ws.iter_rows(values_only=True)]
         wb.close()
@@ -143,7 +158,7 @@ def read_contacts(filename: str, data: bytes) -> SheetResult:
             res.skipped.append({"row": n, "reason": f"over the {MAX_ROWS}-row limit"})
             continue
         get = lambda k: row[cols[k]] if k in cols and cols[k] < len(row) else None
-        phone = normalize_phone(get("phone"))
+        phone, other = first_phone(get("phone"))
         if phone is None:
             res.skipped.append({"row": n, "reason": f"invalid phone number {get('phone')!r}"})
             continue
@@ -156,6 +171,8 @@ def read_contacts(filename: str, data: bytes) -> SheetResult:
         seen.add(phone)
         extra = {str(header[i]).strip(): _plain(v) for i, v in enumerate(row)
                  if i not in used and i < len(header) and header[i] not in (None, "") and v not in (None, "")}
+        if other:
+            extra["Other phone"] = other
         res.rows.append({"row_number": n, "name": str(get("name") or "").strip() or "Sir/Madam",
                          "phone": phone, "company": _str_or_none(get("company")),
                          "email": normalize_email(get("email")), "extra": extra})

@@ -39,6 +39,7 @@ AGENTS = (
 )
 
 STALE_JOB = timedelta(minutes=15)
+EMAIL_WAIT_SECONDS = 10.0
 
 
 class WorkforceService:
@@ -51,8 +52,10 @@ class WorkforceService:
         self.legal = LegalService(ctx, self.outreach)
         self.ads = AdsService(ctx)
         self.outreach.intake_handler = self.legal.call_completed
+        self.outreach.intake_failed = self.legal.call_failed
         self._last_email_poll: datetime | None = None
         self._tick_lock = threading.Lock()
+        self._email_lock = threading.Lock()
 
     # ------------------------------------------------------------------ slow AI jobs
     def in_background(self, name: str, fn: Any, *args: Any) -> None:
@@ -104,12 +107,15 @@ class WorkforceService:
                 self.ctx.send_whatsapp_text(sender, MessagePurpose.REPORT_ACK,
                                             f"Thanks {emp.name}, your report for {rep.report_date:%d %b} is recorded.",
                                             agent=AGENT_REPORTS, related=("report", rep.report_id))
-        elif channel is Channel.WHATSAPP:
-            contacts = sorted(self.ctx.store.contacts.list(lambda c: c.phone == sender),
-                              key=lambda c: c.updated_at, reverse=True)
+        else:
+            mine = (lambda c: c.phone == sender) if channel is Channel.WHATSAPP else (
+                lambda c: (c.email or "").lower() == sender.strip().lower())
+            contacts = sorted(self.ctx.store.contacts.list(mine), reverse=True,
+                              key=lambda c: (c.handoff_status is not HandoffStatus.NONE, c.updated_at))
             if contacts:
                 matched = ("contact", contacts[0].contact_id)
-                handled = self.outreach.client_replied(contacts[0], text)
+                handled = self.outreach.client_replied(
+                    contacts[0], text, "WhatsApp" if channel is Channel.WHATSAPP else "email")
         stored = self.ctx.mutate(self.ctx.store.inbox, msg.message_id, lambda m: replace(
             m, matched_type=matched[0], matched_id=matched[1], handled_as=handled))
         self.ctx.record(EventType.MESSAGE_RECEIVED, object_type="message", object_id=stored.message_id,
@@ -128,7 +134,7 @@ class WorkforceService:
             steps = (("stale_calls", self.outreach.sweep_stale), ("stale_jobs", self.close_stale_jobs), ("dial", self.outreach.dial_due),
                      ("call_summary", self.outreach.daily_summary), ("report_requests", self.reports.send_requests),
                      ("report_reminders", self.reports.send_reminders), ("report_escalation", self.reports.escalate),
-                     ("email_inbox", self.poll_email))
+                     ("email_inbox", self.read_inbox))
             for name, step in steps:
                 try:
                     result = step()
@@ -140,6 +146,25 @@ class WorkforceService:
             return out
         finally:
             self._tick_lock.release()
+
+    def read_inbox(self) -> dict[str, Any] | None:
+        """Read new emails without holding up calls and reminders: a slow AI answer finishes in the background."""
+        if not self._email_lock.acquire(blocking=False):
+            return {"reading": True}
+        out: dict[str, Any] = {}
+
+        def work() -> None:
+            try:
+                out["result"] = self.poll_email()
+            except Exception as exc:
+                log.exception("reading email failed")
+                out["result"] = {"error": type(exc).__name__}
+            finally:
+                self._email_lock.release()
+        t = threading.Thread(target=work, name="wf-email", daemon=True)
+        t.start()
+        t.join(EMAIL_WAIT_SECONDS)
+        return {"reading": True} if t.is_alive() else out.get("result")
 
     def poll_email(self, every: timedelta = timedelta(minutes=5)) -> dict[str, Any] | None:
         inbox = self.ctx.channels.inbox

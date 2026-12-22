@@ -113,10 +113,16 @@ class LegalService:
             norm_phone = normalize_phone(phone or "")
             if not norm_phone:
                 errors.append("phone: a valid phone number is needed for the AI call")
+            elif self.outreach is not None and self.outreach._blocked(norm_phone):
+                errors.append("phone: this number must not be called (they asked, or it was a wrong number)")
+            elif self.s.intakes.list(lambda i: i.phone == norm_phone and i.status is IntakeStatus.AWAITING_CALL):
+                errors.append("phone: a call to this number is already waiting")
         if errors:
             raise ValidationFailedError("client intake is incomplete", errors)
         if src is IntakeSource.UPLOAD:
             text = (text + "\n\n" if text else "") + self._read_upload(file_name or "upload", file_data or b"")
+            if len(text.strip()) < 15:
+                raise ValidationFailedError("client intake is incomplete", ["file: there is no text to review in this file"])
         now = self.ctx.now()
         clean = lambda v: (v or "").strip()[:200] or None
         intake = ClientIntake(new_id("intake"), self.ctx.organization_id, name[:200], src,
@@ -192,6 +198,11 @@ class LegalService:
             return self._done(intake_id, IntakeStatus.FAILED,
                               error="The call ended before the client described their requirements.")
         return self.analyse(intake.intake_id)
+
+    def call_failed(self, intake_id: str, reason: str) -> None:
+        """No more calls will be made: say so instead of waiting for ever."""
+        if self.s.intakes.get(intake_id).status is IntakeStatus.AWAITING_CALL:
+            self._done(intake_id, IntakeStatus.FAILED, error=reason)
 
     # ------------------------------------------------------------------ analysis
     def analyse(self, intake_id: str) -> ClientIntake:
