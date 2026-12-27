@@ -249,8 +249,9 @@ def match_team(raw: str, known: tuple[str, ...]) -> str:
     for t in known:
         if _norm(t) == n:
             return t
-    for t in known:
-        if _norm(t) and (_norm(t) in n or n in _norm(t)) and n:
+    for t in known:                      # whole words only: "digital marketing" is not the IT team
+        a, b = f" {_norm(t)} ", f" {n} "
+        if n and _norm(t) and (a in b or b in a):
             return t
     return raw.strip() or "Unassigned"
 

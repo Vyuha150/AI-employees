@@ -51,7 +51,8 @@ You get measured facts (tasks, deadlines, daily reports) and the intern's recent
 - concerns: up to 4 short points (missed deadlines, missing reports, repeated blockers, plans that keep slipping).
 - recommendation: one or two sentences the director can act on (for example: keep as is, give more ownership,
   check in about the blocker, set clearer deadlines, warning).
-Be specific and fair; never invent facts beyond what is given."""
+Be specific and fair; never invent facts beyond what is given. A name does not tell you whether someone is a man or
+a woman: use their name or "they", never "he" or "she"."""
 
 
 def _words(text: str) -> set[str]:

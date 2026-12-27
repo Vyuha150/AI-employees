@@ -163,7 +163,8 @@ Rules:
 - WRONG_NUMBER: the person is not the intended client or organisation.
 - DO_NOT_CALL: the client asked never to be contacted again.
 - UNCLEAR: the call ended without a clear answer (dropped, very short, only greetings).
-- summary: one or two plain sentences a human telecaller can act on. Never invent details.
+- summary: one or two plain sentences a human telecaller can act on. Never invent details. Say "the client" or
+  "they", never "he" or "she": a name does not tell you.
 - callback_time: the time the client asked to be called back, in their words, else null.
 - The call may be in Telugu, Hindi or another language. Always write summary and callback_time in English,
   and mention in the summary which language the client spoke if it was not English.
@@ -263,7 +264,7 @@ Extract short bullet items, in the employee's own meaning, without inventing any
 - done: work completed today
 - planned: what they plan to do next
 - blockers: problems or help needed (empty if none)
-- summary: one sentence for the director
+- summary: one sentence for the director; use the name or "they", never "he" or "she"
 - is_report: false if the message is not a work report at all (for example only "ok", "hi", or a question)
 Answer with JSON only."""
 

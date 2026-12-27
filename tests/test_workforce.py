@@ -44,7 +44,7 @@ from command_center.workforce.models import (
 from command_center.workforce.reports import subject_day
 from command_center.workforce.service import WorkforceService
 from command_center.workforce.settings import parse_settings
-from command_center.workforce.sheets import normalize_phone, read_contacts, read_employees
+from command_center.workforce.sheets import match_team, normalize_phone, read_contacts, read_employees
 from command_center.workforce.store import WorkforceStore
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -900,3 +900,10 @@ def test_import_says_which_people_were_in_the_sheet(clock):
     other = wf.reports.add_employee(name="Sample", team="Web", email="sample@x.org", actor="boss")
     out = wf.reports.import_roster("e.csv", b"Name,Team,Email\nVamsi,Web,vamsi@x.org\n", "boss")
     assert len(out["employee_ids"]) == 1 and other.employee_id not in out["employee_ids"]
+
+
+def test_team_names_match_on_whole_words_only():
+    known = ("IT", "Sales", "College Club")
+    for raw in ("Digital Marketing", "Recruitment", "Quality", "Security"):
+        assert match_team(raw, known) == raw
+    assert [match_team(t, known) for t in ("IT team", "it", "sales", "Club")] == ["IT", "IT", "Sales", "College Club"]
