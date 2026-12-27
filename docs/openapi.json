@@ -9831,7 +9831,19 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "designation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "end_date": {
                     "type": [
                       "string",
                       "null"
@@ -9848,6 +9860,12 @@
                     "type": "string"
                   },
                   "phone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start_date": {
                     "type": [
                       "string",
                       "null"

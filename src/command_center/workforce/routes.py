@@ -190,7 +190,10 @@ def _employee_add(c: Ctx) -> Any:
     wf = _wf(c, "workforce:manage")
     b = c.body
     return to_plain(wf.reports.add_employee(name=b["name"], team=b["team"], phone=b.get("phone"), email=b.get("email"),
-                                            is_team_lead=bool(b.get("is_team_lead")), actor=_actor(c)))
+                                            is_team_lead=bool(b.get("is_team_lead")), actor=_actor(c),
+                                            role=b.get("designation"),      # "role" is refused in request bodies
+                                            start_date=_date(b["start_date"], "start_date") if b.get("start_date") else None,
+                                            end_date=_date(b["end_date"], "end_date") if b.get("end_date") else None))
 
 
 def _lead_update(c: Ctx) -> Any:
@@ -256,7 +259,8 @@ def _core_routes() -> list[Route]:
         R("GET", "/v1/reports/employees", _paged(_employees), "Employees (filter by team, active)", W,
           query=("team", "active", "limit", "offset"), paginated=True, response="page"),
         R("POST", "/v1/reports/employees", _employee_add, "Add an employee", W,
-          body=obj({"name": STR, "team": STR}, {"phone": OPT_STR, "email": OPT_STR, "is_team_lead": OPT_BOOL})),
+          body=obj({"name": STR, "team": STR}, {"phone": OPT_STR, "email": OPT_STR, "is_team_lead": OPT_BOOL,
+                                                "designation": OPT_STR, "start_date": OPT_STR, "end_date": OPT_STR})),
         R("POST", "/v1/reports/employees/import", lambda c: _wf(c, "workforce:manage").reports.import_roster(
             *_file(c), _actor(c)), "Import employees from .xlsx/.csv (base64); matches by phone or email", W,
           body=obj(upload)),

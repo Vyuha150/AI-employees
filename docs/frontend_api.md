@@ -1360,7 +1360,19 @@ Request body:
 {
   "additionalProperties": false,
   "properties": {
+    "designation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "end_date": {
       "type": [
         "string",
         "null"
@@ -1377,6 +1389,12 @@ Request body:
       "type": "string"
     },
     "phone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start_date": {
       "type": [
         "string",
         "null"

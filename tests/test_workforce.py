@@ -880,3 +880,23 @@ def test_a_stuck_email_does_not_hold_up_calls(clock, monkeypatch):
     free.set()
     assert wf._email_lock.acquire(timeout=5) and read == [1]
     wf._email_lock.release()
+
+
+# ------------------------------------------------------------------ people added by hand from the Team page
+def test_adding_one_person_keeps_role_and_dates_and_refuses_bad_details(clock):
+    wf = make(clock)
+    e = wf.reports.add_employee(name="Deepa", team="Web", phone="98111 11111", email="deepa@x.org", actor="boss",
+                                role="Web developer intern", start_date=date(2026, 12, 1), end_date=date(2027, 2, 28))
+    assert (e.role, e.start_date, e.end_date) == ("Web developer intern", date(2026, 12, 1), date(2027, 2, 28))
+    with pytest.raises(ValidationFailedError, match="phone"):
+        wf.reports.add_employee(name="Ravi", team="Web", phone="123", email="ravi@x.org", actor="boss")
+    with pytest.raises(ValidationFailedError, match="end date"):
+        wf.reports.add_employee(name="Ravi", team="Web", email="ravi@x.org", actor="boss",
+                                start_date=date(2027, 1, 2), end_date=date(2027, 1, 1))
+
+
+def test_import_says_which_people_were_in_the_sheet(clock):
+    wf = make(clock)
+    other = wf.reports.add_employee(name="Sample", team="Web", email="sample@x.org", actor="boss")
+    out = wf.reports.import_roster("e.csv", b"Name,Team,Email\nVamsi,Web,vamsi@x.org\n", "boss")
+    assert len(out["employee_ids"]) == 1 and other.employee_id not in out["employee_ids"]

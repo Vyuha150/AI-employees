@@ -63,12 +63,14 @@ class ReportsService:
     def import_roster(self, filename: str, data: bytes, actor: str) -> dict[str, Any]:
         sheet = read_employees(filename, data, self._known_teams())
         created = updated = 0
+        ids: list[str] = []
         for row in sheet.rows:
             existing = self._find_employee(row["phone"], row["email"])
             if existing is None:
-                self.add_employee(actor=actor, **row)
+                ids.append(self.add_employee(actor=actor, **row).employee_id)
                 created += 1
             else:
+                ids.append(existing.employee_id)
                 self.ctx.mutate(self.s.employees, existing.employee_id, lambda e: replace(
                     e, name=row["name"], team=row["team"], phone=row["phone"] or e.phone,
                     email=row["email"] or e.email, is_team_lead=row["is_team_lead"],
@@ -77,12 +79,18 @@ class ReportsService:
                 updated += 1
         self.ctx.record(EventType.EMPLOYEE_UPDATED, object_type="roster", object_id=filename[:100], actor=actor,
                         payload={"created": created, "updated": updated, "skipped": len(sheet.skipped)})
-        return {"created": created, "updated": updated, "skipped_rows": sheet.skipped, "columns": sheet.columns}
+        return {"created": created, "updated": updated, "skipped_rows": sheet.skipped, "columns": sheet.columns,
+                "employee_ids": ids}
 
     def add_employee(self, *, name: str, team: str, phone: str | None = None, email: str | None = None,
                      is_team_lead: bool = False, actor: str = "system", role: str | None = None,
                      start_date: date | None = None, end_date: date | None = None) -> Employee:
+        given = {"phone": phone, "email": email}
         phone, email = normalize_phone(phone) if phone else None, normalize_email(email) if email else None
+        if given["phone"] and phone is None:
+            raise ValidationFailedError("invalid phone number", ["phone: invalid"])
+        if given["email"] and email is None:
+            raise ValidationFailedError("invalid email", ["email: invalid"])
         if not name.strip():
             raise ValidationFailedError("employee needs a name", ["name: required"])
         if not phone and not email:
@@ -90,6 +98,8 @@ class ReportsService:
         if self._find_employee(phone, email) is not None:
             raise ValidationFailedError("an employee with this phone number or email already exists",
                                         ["phone/email: duplicate"])
+        if start_date and end_date and end_date < start_date:
+            raise ValidationFailedError("the end date is before the start date", ["end_date: before start_date"])
         now = self.ctx.now()
         emp = Employee(new_id("emp"), self.ctx.organization_id, name.strip()[:200],
                        match_team(team, self._known_teams()), now, now, phone, email, bool(is_team_lead),
