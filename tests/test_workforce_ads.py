@@ -205,7 +205,7 @@ def test_ads_and_test_email_routes(clock):
     assert s == 422
 
     s, body, _ = st.call("POST", "/v1/workforce/channels/test-email", user, {"to": "Sir@Example.org"})
-    assert s == 200 and body["data"] == {"status": "SENT", "simulated": False, "error": None,
+    assert s == 200 and body["data"] == {"status": "SENT", "simulated": False, "switched_off": False, "error": None,
                                          "to": "sir@example.org"}
     assert cc.workforce.ctx.channels.mailer.sent[-1][0] == "sir@example.org"
     s, body, _ = st.call("POST", "/v1/workforce/channels/test-email", user, {"to": "not-an-email"})

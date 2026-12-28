@@ -10,6 +10,7 @@ Environment variables (names only; values are secrets):
              WHATSAPP_API_VERSION (optional, default v23.0)
   Email:     SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, SMTP_FROM (same names as the
              Command Center), IMAP_HOST, IMAP_PORT, IMAP_USER, IMAP_PASS (for reading report replies)
+             EMAIL_ENABLED: nothing is sent or read unless this is "true", even with an account set
   Meta Ads:  META_ADS_ACCESS_TOKEN, META_AD_ACCOUNT_ID, META_API_VERSION (read only; see ads.py)
   Public:    CC_PUBLIC_BASE_URL (https address Plivo calls back on), CC_WEBHOOK_SECRET
 """
@@ -299,12 +300,14 @@ class Channels:
     webhook_secret: str = field(default="", repr=False)
     whatsapp_app_secret: str | None = field(default=None, repr=False)
     whatsapp_verify_token: str | None = field(default=None, repr=False)
+    email_enabled: bool = True               # False: the EMAIL_ENABLED switch is off
     ads: Any = None                          # MetaAds client (ads.py) or None when not connected
 
     def status(self) -> dict[str, Any]:
         return {"calls": "live" if not self.telephony.simulated else "simulated",
                 "whatsapp": "live" if not self.whatsapp.simulated else "simulated",
-                "email": "live" if not self.mailer.simulated else "simulated",
+                "email": "switched off" if not self.email_enabled else
+                         "live" if not self.mailer.simulated else "simulated",
                 "email_inbox": "live" if self.inbox else "off",
                 "meta_ads": "live" if self.ads is not None else "off",
                 "public_base_url": bool(self.public_base_url)}
@@ -313,6 +316,26 @@ class Channels:
 def live_model(env: Mapping[str, str]) -> str:
     """The speech model the phone bot uses."""
     return env.get("GEMINI_LIVE_MODEL") or "models/gemini-3.8-live"
+
+
+def email_enabled(env: Mapping[str, str]) -> bool:
+    """The one switch for all email from the AI Employees. Off unless it is turned on."""
+    return str(env.get("EMAIL_ENABLED", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def email_account(env: Mapping[str, str]) -> tuple[Mailer, ImapInbox | None]:
+    """The mail account set in the environment, whether or not email is switched on."""
+    mail: Mailer = Mailer()
+    if env.get("SMTP_HOST"):
+        port = int(env.get("SMTP_PORT") or 587)          # 465 is encrypted from the start, whatever the flag says
+        mail = SmtpMailer(env["SMTP_HOST"], port,
+                          port == 465 or str(env.get("SMTP_SECURE", "")).lower() in ("1", "true", "yes"),
+                          env.get("SMTP_USER") or None, env.get("SMTP_PASS") or None,
+                          env.get("SMTP_FROM") or env.get("SMTP_USER") or None)
+    inbox = None
+    if env.get("IMAP_HOST") and env.get("IMAP_USER") and env.get("IMAP_PASS"):
+        inbox = ImapInbox(env["IMAP_HOST"], int(env.get("IMAP_PORT") or 993), env["IMAP_USER"], env["IMAP_PASS"])
+    return mail, inbox
 
 
 def channels_from_env(env: Mapping[str, str]) -> Channels:
@@ -324,18 +347,10 @@ def channels_from_env(env: Mapping[str, str]) -> Channels:
     if env.get("WHATSAPP_ACCESS_TOKEN") and env.get("WHATSAPP_PHONE_NUMBER_ID"):
         wa = MetaWhatsApp(env["WHATSAPP_ACCESS_TOKEN"], env["WHATSAPP_PHONE_NUMBER_ID"],
                           env.get("WHATSAPP_API_VERSION") or "v23.0")
-    mail: Mailer = Mailer()
-    if env.get("SMTP_HOST"):
-        port = int(env.get("SMTP_PORT") or 587)          # 465 is encrypted from the start, whatever the flag says
-        mail = SmtpMailer(env["SMTP_HOST"], port,
-                          port == 465 or str(env.get("SMTP_SECURE", "")).lower() in ("1", "true", "yes"),
-                          env.get("SMTP_USER") or None, env.get("SMTP_PASS") or None,
-                          env.get("SMTP_FROM") or env.get("SMTP_USER") or None)
-    inbox = None
-    if env.get("IMAP_HOST") and env.get("IMAP_USER") and env.get("IMAP_PASS"):
-        inbox = ImapInbox(env["IMAP_HOST"], int(env.get("IMAP_PORT") or 993), env["IMAP_USER"], env["IMAP_PASS"])
+    on = email_enabled(env)
+    mail, inbox = email_account(env) if on else (Mailer(), None)
     from .ads import ads_from_env
     return Channels(tel, wa, mail, inbox, (env.get("CC_PUBLIC_BASE_URL") or "").rstrip("/") or None,
                     env.get("CC_WEBHOOK_SECRET") or _secrets.token_hex(32),
                     env.get("WHATSAPP_APP_SECRET") or None, env.get("WHATSAPP_VERIFY_TOKEN") or None,
-                    ads_from_env(env))
+                    email_enabled=on, ads=ads_from_env(env))

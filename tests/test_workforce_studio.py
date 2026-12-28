@@ -20,6 +20,7 @@ from command_center.workforce.models import (
     DailyReport,
     IntakeSource,
     IntakeStatus,
+    MessagePurpose,
     ReportStatus,
     StudyStatus,
     TaskStatus,
@@ -312,6 +313,9 @@ def test_studio_routes(clock):
                          {"title": "Build login", "due_date": wf.ctx.today().isoformat()}, headers=founder)
     assert s == 200, body
     task_id = body["data"]["task_id"]
+    mail = wf.ctx.store.outbox.list(lambda m: m.purpose is MessagePurpose.TASK_ASSIGNED)      # Asha is told by email
+    assert [(m.to, m.subject, m.related_id) for m in mail] == [("asha@x.in", "New task: Build login", task_id)]
+    assert "Due: " in mail[0].body and "My Work" in mail[0].body
     s, body, _ = st.call("PATCH", f"/v1/my-work/tasks/{task_id}", user, {"status": "DONE", "note": "shipped"},
                          headers=intern)
     assert s == 200 and body["data"]["status"] == TaskStatus.DONE.value

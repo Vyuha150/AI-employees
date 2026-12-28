@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from .ads import MetaAdsError
-from .channels import ImapInbox, PlivoTelephony, SmtpMailer, channels_from_env, live_model
+from .channels import ImapInbox, PlivoTelephony, SmtpMailer, channels_from_env, email_account, email_enabled, live_model
 from .settings import WorkforceSettings, load_settings
 
 OK, TODO, PROBLEM = "OK", "TO DO", "PROBLEM"
@@ -172,6 +172,7 @@ def run_checks(env: Mapping[str, str], config_dir: str | None = None, http: Any 
         import httpx
         http = httpx
     settings, ch = load_settings(config_dir, env), channels_from_env(env)
+    mailer, inbox = email_account(env)                             # checked even while email is switched off
 
     def safe(name: str, fn: Callable[[], Item | list[Item]]) -> list[Item]:
         try:
@@ -184,8 +185,10 @@ def run_checks(env: Mapping[str, str], config_dir: str | None = None, http: Any 
             *safe("Gemini (AI)", lambda: check_gemini(env, http)),
             *safe("Call address", lambda: check_public_address(ch.public_base_url, http)),
             *safe("Plivo (calls)", lambda: check_plivo(env, ch.telephony, http)),
-            *safe("Email (sending)", lambda: check_smtp(env, ch.mailer)),
-            *safe("Email (reading)", lambda: check_imap(env, ch.inbox)),
+            *safe("Email (sending)", lambda: check_smtp(env, mailer)),
+            *safe("Email (reading)", lambda: check_imap(env, inbox)),
+            Item("Email switch", OK, "on") if email_enabled(env) else
+            Item("Email switch", TODO, "email is switched off: set EMAIL_ENABLED=true to start sending"),
             *safe("Meta Ads", lambda: check_meta(env, ch.ads)),
             Item("WhatsApp", OK, "off, as decided") if ch.whatsapp.simulated else
             Item("WhatsApp", PROBLEM, "WhatsApp keys are set on the server, but it is meant to stay off")]

@@ -118,6 +118,7 @@ development without a database the API process runs it itself.
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta Cloud API. Business-initiated messages also need approved templates in `workforce.yaml` |
 | `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | WhatsApp replies | Webhook signature check and the subscribe handshake |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | email | Outgoing mail (same names as the Command Center) |
+| `EMAIL_ENABLED` | email | The on/off switch. No email is sent or read unless it is `true`, even with an account set |
 | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | email replies | Reads report replies from the inbox |
 
 Reverse proxy: the audio stream is a WebSocket, so the proxy for this API must pass upgrades, for example

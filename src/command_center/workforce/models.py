@@ -215,6 +215,7 @@ class MessagePurpose(StrEnum):
     REPORT_REMINDER = "REPORT_REMINDER"
     REPORT_ESCALATION = "REPORT_ESCALATION"
     REPORT_ACK = "REPORT_ACK"
+    TASK_ASSIGNED = "TASK_ASSIGNED"
     TEST = "TEST"                # one-off check that a channel works
 
 

@@ -10,7 +10,7 @@ import pytest
 from command_center.workforce import golive
 from command_center.workforce.channels import SmtpMailer, channels_from_env
 
-ENV = {"GEMINI_API_KEY": "gem-secret", "CC_PUBLIC_BASE_URL": "https://cc.example.org", "PLIVO_AUTH_ID": "MA1",
+ENV = {"EMAIL_ENABLED": "true", "GEMINI_API_KEY": "gem-secret", "CC_PUBLIC_BASE_URL": "https://cc.example.org", "PLIVO_AUTH_ID": "MA1",
        "PLIVO_AUTH_TOKEN": "pl-secret", "PLIVO_FROM_NUMBER": "+918000000000"}
 
 
@@ -81,4 +81,14 @@ def test_wrong_email_password(monkeypatch):
 def test_port_465_is_always_encrypted_from_the_start():
     for env, secure in (({"SMTP_PORT": "465"}, True), ({"SMTP_PORT": "587"}, False),
                         ({"SMTP_PORT": "2465", "SMTP_SECURE": "true"}, True)):
-        assert channels_from_env({"SMTP_HOST": "h", **env}).mailer.secure is secure
+        assert channels_from_env({"EMAIL_ENABLED": "true", "SMTP_HOST": "h", **env}).mailer.secure is secure
+
+
+def test_email_stays_off_until_it_is_switched_on():
+    account = {"SMTP_HOST": "h", "SMTP_USER": "u", "SMTP_PASS": "p", "IMAP_HOST": "h", "IMAP_USER": "u", "IMAP_PASS": "p"}
+    for flag in ({}, {"EMAIL_ENABLED": "false"}, {"EMAIL_ENABLED": ""}):
+        ch = channels_from_env({**account, **flag})
+        assert ch.mailer.simulated and ch.inbox is None and ch.status()["email"] == "switched off"
+        assert ch.mailer.send("a@x.org", "s", "b").simulated
+    ch = channels_from_env({**account, "EMAIL_ENABLED": "true"})
+    assert not ch.mailer.simulated and ch.inbox is not None and ch.status()["email"] == "live"

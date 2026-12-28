@@ -97,9 +97,10 @@ def _assign(c: Ctx) -> Any:
     if _due(c.body["due_date"]) < wf.ctx.today():
         raise ApiError(422, "VALIDATION_FAILED", "the due date is in the past")
     wf.interns.check_can_see(_viewer(c), c.params["employee_id"])
-    return to_plain(wf.interns.assign(employee_id=c.params["employee_id"], title=c.body["title"],
-                                      due_date=_due(c.body["due_date"]), actor=_actor(c),
-                                      description=c.body.get("description")))
+    task = wf.interns.assign(employee_id=c.params["employee_id"], title=c.body["title"],
+                             due_date=_due(c.body["due_date"]), actor=_actor(c), description=c.body.get("description"))
+    wf.in_background("task-email", wf.interns.tell_about_task, task)     # a slow mail server never holds up the page
+    return to_plain(task)
 
 
 def _task_update(c: Ctx) -> Any:
@@ -279,7 +280,8 @@ def _test_email(c: Ctx) -> Any:
                             "This is a test email from the AI Employees.\n\nIf you can read it, outgoing email "
                             "works: daily report requests, reminders and summaries will be delivered.",
                             agent="operations")
-    return {"status": msg.status.value, "simulated": wf.ctx.channels.mailer.simulated, "error": msg.error,
+    return {"status": msg.status.value, "simulated": wf.ctx.channels.mailer.simulated,
+            "switched_off": not wf.ctx.channels.email_enabled, "error": msg.error,
             "to": to}
 
 

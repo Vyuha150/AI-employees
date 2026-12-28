@@ -27,7 +27,7 @@ from ..common import new_id
 from ..errors import NotFoundError, PermissionDeniedError, ValidationFailedError
 from .ai import ask_json
 from .base import AGENT_INTERNS, Context
-from .models import DailyReport, Employee, InternReview, InternTask, ReportStatus, TaskStatus
+from .models import DailyReport, Employee, InternReview, InternTask, MessagePurpose, ReportStatus, TaskStatus
 
 log = logging.getLogger("command_center.workforce.interns")
 
@@ -117,6 +117,20 @@ class InternService:
         self.ctx.record(EventType.INTERN_TASK_ASSIGNED, object_type="intern_task", object_id=task.task_id, actor=actor,
                         payload={"employee_id": employee_id, "title": task.title, "due_date": due_date.isoformat()})
         return task
+
+    def tell_about_task(self, task: InternTask, assigned_by: str | None = None) -> None:
+        """Email the intern about a new task. Replies are read as daily reports, so it asks them not to reply."""
+        emp = self.s.employees.find(task.employee_id)
+        if emp is None or not emp.active or not emp.email:
+            return
+        lines = [f"Hello {emp.name},", "", "You have a new task" + (f" from {assigned_by}" if assigned_by else "") + ":", "",
+                 task.title, f"Due: {task.due_date:%A, %d %B %Y}"]
+        if task.description:
+            lines += ["", task.description]
+        lines += ["", "Open My Work on the website to see it, and change its status there as you go.",
+                  "Please do not reply to this email: replies are filed as daily reports."]
+        self.ctx.send_email(emp.email, MessagePurpose.TASK_ASSIGNED, f"New task: {' '.join(task.title.split())}",
+                            "\n".join(lines), agent="operations", related=("intern_task", task.task_id))
 
     def update_task(self, task_id: str, changes: Mapping[str, Any], actor: str, *,
                     own_employee_id: str | None = None) -> InternTask:
