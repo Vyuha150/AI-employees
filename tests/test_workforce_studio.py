@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from command_center.errors import ValidationFailedError
+from command_center.errors import PermissionDeniedError, ValidationFailedError
 from command_center.config import load_config
 from command_center.model_providers import ModelTurn, TokenUsage
 from command_center.workforce.ai import ModelHandle
@@ -541,3 +541,70 @@ def test_an_empty_file_is_not_reviewed(clock):
     with pytest.raises(ValidationFailedError):
         wf.legal.create(client_name="T", source="UPLOAD", actor="a", file_name="a.txt", file_data=b"   ")
     assert not wf.ctx.store.intakes.list()
+
+
+# ------------------------------------------------------------------ alerts, proof links and leave
+def test_new_and_finished_task_alerts_and_proof_link(clock):
+    wf = make(clock)
+    lead = wf.reports.add_employee(name="Lead", team="IT", email="lead@x.in", is_team_lead=True)
+    asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.in")
+    i, as_lead, boss = wf.interns, {"role": "department_head", "email": "lead@x.in"}, {"role": "founder", "email": "v@x.in"}
+    t = i.assign(employee_id=asha.employee_id, title="Login page", due_date=wf.ctx.today(), actor="lead")
+    assert t.seen_at is None and i.mark_seen(lead.employee_id, [t.task_id]) == 0      # only the owner's screen counts
+    assert i.mark_seen(asha.employee_id, [t.task_id]) == 1 and i.mark_seen(asha.employee_id, [t.task_id]) == 0
+    for bad in ("javascript:alert(1)", "github.com/x", "https://user@evil.example.com", "https://a b.com", "http://localhost"):
+        with pytest.raises(ValidationFailedError):
+            i.update_task(t.task_id, {"link": bad}, "asha", own_employee_id=asha.employee_id)
+    done = i.update_task(t.task_id, {"status": "DONE", "link": " https://github.com/x/y "}, "asha",
+                         own_employee_id=asha.employee_id)
+    assert done.link == "https://github.com/x/y"
+    assert [x["task"].task_id for x in wf.leave.waiting(as_lead)["finished"]] == [t.task_id]
+    back = i.update_task(t.task_id, {"status": "IN_PROGRESS"}, "lead")
+    assert back.sent_back and back.seen_at is None and wf.leave.waiting(as_lead)["finished"] == []
+    i.update_task(t.task_id, {"status": "DONE"}, "asha", own_employee_id=asha.employee_id)
+    checked = i.check_task(t.task_id, as_lead, "Kiran Lead (department_head) via 6a83-ab")
+    assert checked.checked_by == "Kiran Lead" and not checked.sent_back and wf.leave.waiting(boss)["finished"] == []
+    own = i.assign(employee_id=lead.employee_id, title="Plan", due_date=wf.ctx.today(), actor="boss")
+    i.update_task(own.task_id, {"status": "DONE"}, "lead", own_employee_id=lead.employee_id)
+    assert wf.leave.waiting(as_lead)["finished"] == [] and len(wf.leave.waiting(boss)["finished"]) == 1
+    with pytest.raises(PermissionDeniedError):                 # nobody checks their own work
+        i.check_task(own.task_id, as_lead, "lead")
+
+
+def test_leave_request_decision_and_reports(clock):
+    wf = make(clock)
+    lead = wf.reports.add_employee(name="Lead", team="IT", email="lead@x.in", is_team_lead=True)
+    asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.in")
+    other = wf.reports.add_employee(name="Sam", team="Sales", email="sam@x.in")
+    as_lead, boss, today = {"role": "department_head", "email": "lead@x.in"}, {"role": "founder"}, wf.ctx.today()
+    day = timedelta(days=1)
+    ask = lambda e, a, b, why="Exam at college": wf.leave.request(e, start=a, end=b, reason=why, actor=e.name)
+    for a, b, why in ((today, today - day, "Exam"), (today - 8 * day, today, "Exam"), (today, today + 60 * day, "Exam"),
+                      (today, today, " ")):
+        with pytest.raises(ValidationFailedError):
+            ask(asha, a, b, why)
+    wf.ctx.store.reports.add(DailyReport("r-miss", "org_a", asha.employee_id, today - day, ReportStatus.MISSING, wf.ctx.now()))
+    req = ask(asha, today - day, today + day)
+    with pytest.raises(ValidationFailedError):                 # overlaps the one waiting
+        ask(asha, today, today)
+    assert not wf.reports.on_leave(asha, today)                # asking is not enough
+    own, theirs = ask(lead, today, today), ask(other, today, today)
+    assert [x["request"].request_id for x in wf.leave.waiting(as_lead)["leave"]] == [req.request_id]
+    for r in (own, theirs):                                    # not their own, not another team's
+        with pytest.raises(PermissionDeniedError):
+            wf.leave.decide(r.request_id, as_lead, approve=True, actor="lead")
+    wf.leave.decide(req.request_id, as_lead, approve=True, actor="lead", note="Good luck")
+    assert wf.ctx.store.reports.get("r-miss").status is ReportStatus.EXCUSED
+    assert [wf.reports.on_leave(asha, today + n * day) for n in (-2, -1, 0, 1, 2)] == [False, True, True, True, False]
+    wf.reports.send_requests(force=True)
+    assert wf.reports._report_for(asha.employee_id, today).status is ReportStatus.EXCUSED
+    assert wf.leave.waiting(as_lead)["away"][0]["employee_name"] == "Asha"
+    with pytest.raises(ValidationFailedError):                 # it has started: the decision stands
+        wf.leave.decide(req.request_id, boss, approve=False, actor="boss")
+    with pytest.raises(PermissionDeniedError):
+        wf.leave.cancel(theirs.request_id, asha, "asha")
+    later = ask(asha, today + 5 * day, today + 6 * day)
+    wf.leave.decide(later.request_id, boss, approve=True, actor="boss")
+    assert wf.leave.cancel(later.request_id, asha, "asha").status.value == "CANCELLED"
+    assert not wf.reports.on_leave(asha, today + 5 * day)
+    assert wf.leave.decide(own.request_id, boss, approve=False, actor="boss", note="Release day").decision_note == "Release day"

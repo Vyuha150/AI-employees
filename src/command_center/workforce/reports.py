@@ -22,7 +22,7 @@ from ..common import new_id
 from ..errors import ValidationFailedError
 from .ai import ParsedReport, parse_report
 from .base import AGENT_REPORTS, Context, bullet, is_working_day, previous_working_day
-from .models import Channel, DailyReport, Employee, InboundMessage, MessagePurpose, ReportStatus
+from .models import Channel, DailyReport, Employee, InboundMessage, LeaveStatus, MessagePurpose, ReportStatus
 from .settings import Person
 from .sheets import match_team, normalize_email, normalize_phone, read_employees
 
@@ -169,6 +169,12 @@ class ReportsService:
         """Active, and the internship covers this day (open-ended when a date is not known)."""
         return emp.active and not (emp.start_date and day < emp.start_date) and not (emp.end_date and day > emp.end_date)
 
+    def on_leave(self, emp: Employee, day: date) -> bool:
+        """Marked away by a manager, or on leave that was asked for and approved."""
+        return (emp.on_leave_until is not None and emp.on_leave_until >= day) or bool(self.s.leaves.list(
+            lambda r: r.employee_id == emp.employee_id and r.status is LeaveStatus.APPROVED
+            and r.start_date <= day <= r.end_date))
+
     def _reachable(self, emp: Employee) -> bool:
         return bool(emp.email or (emp.phone and self.ctx.settings.whatsapp_enabled))
 
@@ -192,7 +198,7 @@ class ReportsService:
             if not self._reachable(emp):        # nobody can be late for a request that never reached them
                 unreachable += 1
                 continue
-            on_leave = emp.on_leave_until is not None and emp.on_leave_until >= day
+            on_leave = self.on_leave(emp, day)
             rep = DailyReport(new_id("report"), self.ctx.organization_id, emp.employee_id, day,
                               ReportStatus.EXCUSED if on_leave else ReportStatus.REQUESTED, now)
             self.s.reports.add(rep)

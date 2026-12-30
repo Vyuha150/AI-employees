@@ -285,6 +285,39 @@ class InternTask:
     description: str | None = None
     completed_at: datetime | None = None
     note: str | None = None                      # latest progress note from the intern
+    link: str | None = None                      # the intern's proof of work (GitHub, Drive, a live page)
+    seen_at: datetime | None = None              # when the intern first had it on screen; empty = new to them
+    sent_back: bool = False                      # a finished task the manager reopened
+    checked_at: datetime | None = None           # when a manager checked the finished work
+    checked_by: str | None = None
+    version: int = 0
+
+    @property
+    def to_check(self) -> bool:
+        return self.status is TaskStatus.DONE and self.checked_at is None
+
+
+class LeaveStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"      # taken back by the intern
+
+
+@dataclass(frozen=True)
+class LeaveRequest:
+    request_id: str
+    organization_id: str
+    employee_id: str
+    start_date: date
+    end_date: date                               # last day away (included)
+    reason: str
+    status: LeaveStatus
+    created_at: datetime
+    updated_at: datetime
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    decision_note: str | None = None
     version: int = 0
 
 

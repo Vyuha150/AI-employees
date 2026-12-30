@@ -15,6 +15,7 @@ from .base import AGENT_CLIENT, AGENT_LEGAL, AGENT_PRODUCT, AGENT_REPORTS, Conte
 from .models import CallStatus, CampaignStatus, Channel, ContactStatus, HandoffStatus, MessagePurpose, ReportStatus
 from .ads import AdsService
 from .interns import InternService
+from .leave import LeaveService
 from .legal import LegalService
 from .models import IntakeStatus, StudyStatus
 from .outreach import OutreachService
@@ -48,6 +49,7 @@ class WorkforceService:
         self.outreach = OutreachService(ctx)
         self.reports = ReportsService(ctx)
         self.interns = InternService(ctx)
+        self.leave = LeaveService(ctx, self.interns, self.reports)
         self.products = ProductService(ctx)
         self.legal = LegalService(ctx, self.outreach)
         self.ads = AdsService(ctx)

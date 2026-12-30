@@ -1660,6 +1660,64 @@ Progress summary of the interns you may see: printable page and Excel sheet (day
 - Response `data`: object
 - Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
 
+#### `GET /v1/interns/waiting`
+
+What waits for this manager: leave to decide, finished tasks to check, and who is away
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+#### `POST /v1/interns/leave/{request_id}/decision`
+
+Approve or reject a leave request
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "approve": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "approve"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/interns/tasks/{task_id}/check`
+
+Mark a finished task as checked
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
 #### `GET /v1/interns/{employee_id}`
 
 One intern: metrics, tasks, reports and AI reviews
@@ -1756,6 +1814,12 @@ Request body:
       "minLength": 1,
       "type": "string"
     },
+    "link": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "note": {
       "type": [
         "string",
@@ -1830,7 +1894,7 @@ Request body:
 
 #### `PATCH /v1/my-work/tasks/{task_id}`
 
-Update the status or note of one of my tasks
+Update the status, note or proof link of one of my tasks
 
 - Authentication: Bearer token
 - Response `data`: object
@@ -1842,6 +1906,12 @@ Request body:
 {
   "additionalProperties": false,
   "properties": {
+    "link": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "note": {
       "type": [
         "string",
@@ -1853,6 +1923,89 @@ Request body:
       "type": "string"
     }
   },
+  "required": [],
+  "type": "object"
+}
+```
+
+#### `POST /v1/my-work/tasks/seen`
+
+These tasks have been on my screen
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "task_ids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "task_ids"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/my-work/leave`
+
+Ask for leave
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "end_date": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "start_date": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "end_date",
+    "reason",
+    "start_date"
+  ],
+  "type": "object"
+}
+```
+
+#### `POST /v1/my-work/leave/{request_id}/cancel`
+
+Take back my leave request
+
+- Authentication: Bearer token
+- Response `data`: object
+- Errors: 401, 403, 404, 409, 422, 429, 500 (envelope above)
+
+Request body:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
   "required": [],
   "type": "object"
 }

@@ -21,6 +21,7 @@ import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 from ..audit import EventType
 from ..common import new_id
@@ -53,6 +54,27 @@ You get measured facts (tasks, deadlines, daily reports) and the intern's recent
   check in about the blocker, set clearer deadlines, warning).
 Be specific and fair; never invent facts beyond what is given. A name does not tell you whether someone is a man or
 a woman: use their name or "they", never "he" or "she"."""
+
+
+def person_name(actor: str) -> str:
+    """"Kiran (department_head) via <account id>" as people should read it: "Kiran"."""
+    return re.sub(r"(\s*\([a-z_]+\))?(\s+via\s+\S+)?$", "", actor.strip()) or actor
+
+
+def clean_link(raw: Any) -> str | None:
+    """A web address an intern gives as proof of work. Anything but a plain http(s) link is refused, because
+    managers click it."""
+    link = str(raw or "").strip()
+    if not link:
+        return None
+    try:
+        parts = urlsplit(link)
+        ok = parts.scheme in ("http", "https") and "." in (parts.hostname or "") and "@" not in parts.netloc
+    except ValueError:
+        ok = False
+    if not ok or len(link) > 500 or any(ch.isspace() or ord(ch) < 32 for ch in link):
+        raise ValidationFailedError("the link must be a full web address starting with https://", ["link: invalid"])
+    return link
 
 
 def _words(text: str) -> set[str]:
@@ -102,6 +124,17 @@ class InternService:
                 return e
         raise PermissionDeniedError("this intern is not in your team")
 
+    def managed(self, viewer: Mapping[str, Any]) -> list[Employee]:
+        """The people whose work and leave this person decides on: everyone they see except themselves."""
+        me = str(viewer.get("email") or "").lower()
+        return [e for e in self.visible_employees(viewer) if not (me and (e.email or "").lower() == me)]
+
+    def check_manages(self, viewer: Mapping[str, Any], employee_id: str) -> Employee:
+        for e in self.managed(viewer):
+            if e.employee_id == employee_id:
+                return e
+        raise PermissionDeniedError("someone else has to decide this: it is your own, or not in your team")
+
     # ------------------------------------------------------------------ tasks
     def assign(self, *, employee_id: str, title: str, due_date: date, actor: str,
                description: str | None = None) -> InternTask:
@@ -139,7 +172,7 @@ class InternService:
         if own_employee_id is not None:
             if task.employee_id != own_employee_id:
                 raise PermissionDeniedError("this task is not assigned to you")
-            changes = {k: v for k, v in changes.items() if k in ("status", "note")}
+            changes = {k: v for k, v in changes.items() if k in ("status", "note", "link")}
         fields: dict[str, Any] = {}
         if "status" in changes:
             try:
@@ -148,6 +181,8 @@ class InternService:
                 raise ValidationFailedError("invalid status", ["status: TODO, IN_PROGRESS, DONE or CANCELLED"]) from None
         if "note" in changes:
             fields["note"] = (str(changes["note"] or "").strip()[:1000]) or None
+        if "link" in changes:
+            fields["link"] = clean_link(changes["link"])
         if "title" in changes and str(changes["title"]).strip():
             fields["title"] = str(changes["title"]).strip()[:300]
         if "description" in changes:
@@ -159,15 +194,40 @@ class InternService:
         def change(t: InternTask) -> InternTask:
             new = replace(t, **fields, updated_at=now)
             if new.status is TaskStatus.DONE and t.status is not TaskStatus.DONE:
-                new = replace(new, completed_at=now)
+                # A manager who marks it done has seen the work; an intern's finished task waits to be checked.
+                by_intern = own_employee_id is not None
+                new = replace(new, completed_at=now, sent_back=False, checked_at=None if by_intern else now,
+                              checked_by=None if by_intern else person_name(actor))
             elif new.status is not TaskStatus.DONE:
-                new = replace(new, completed_at=None)
+                new = replace(new, completed_at=None, checked_at=None, checked_by=None)
+                if own_employee_id is None and t.status is TaskStatus.DONE and new.status in OPEN_TASK:
+                    new = replace(new, sent_back=True, seen_at=None)          # the intern is told it came back
             return new
         updated = self.ctx.mutate(self.s.tasks, task_id, change)
         self.ctx.record(EventType.INTERN_TASK_UPDATED, object_type="intern_task", object_id=task_id, actor=actor,
                         payload={k: str(v) for k, v in fields.items()}, previous_state=task.status,
                         new_state=updated.status)
         return updated
+
+    def mark_seen(self, employee_id: str, task_ids: list[str]) -> int:
+        """The intern has had these tasks on screen, so they are no longer new."""
+        mine = self.s.tasks.list(lambda t: t.employee_id == employee_id and t.seen_at is None and t.task_id in set(task_ids))
+        for t in mine:
+            self.ctx.mutate(self.s.tasks, t.task_id, lambda x: replace(x, seen_at=self.ctx.now()))
+        return len(mine)
+
+    def check_task(self, task_id: str, viewer: Mapping[str, Any], actor: str) -> InternTask:
+        """A manager has looked at the finished work."""
+        self.check_manages(viewer, self.s.tasks.get(task_id).employee_id)
+
+        def change(t: InternTask) -> InternTask | None:
+            if t.status is not TaskStatus.DONE:
+                raise ValidationFailedError("this task is not finished", ["status: not DONE"])
+            return replace(t, checked_at=self.ctx.now(), checked_by=person_name(actor)) if t.to_check else None
+        task = self.ctx.mutate(self.s.tasks, task_id, change)
+        self.ctx.record(EventType.INTERN_TASK_UPDATED, object_type="intern_task", object_id=task_id, actor=actor,
+                        payload={"checked": True})
+        return task
 
     def tasks_for(self, employee_id: str) -> list[InternTask]:
         return sorted(self.s.tasks.list(lambda t: t.employee_id == employee_id),

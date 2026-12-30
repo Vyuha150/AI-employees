@@ -16,13 +16,13 @@ from datetime import date
 from typing import Any
 
 from ..errors import ValidationFailedError
-from ..http_api import OPT_STR, STR, ApiError, Ctx, Route, _paged, obj
+from ..http_api import OPT_STR, STR, STR_LIST, ApiError, Ctx, Route, _paged, obj
 from .documents import (PROFILE_FIELDS, get_profile, intake_document, intern_summary_document, intern_summary_xlsx,
                         product_document, update_profile)
 from . import business_docs, letters
 from .ai import form_report
 from .models import IntakeSource, IntakeStatus, StudyStatus
-from .routes import _actor, _rows, _wf
+from .routes import BOOL, _actor, _rows, _wf
 from .service import to_plain
 
 INT_OPT = {"type": ["integer", "null"]}
@@ -43,7 +43,7 @@ def _due(raw: Any) -> date:
     try:
         return date.fromisoformat(str(raw))
     except ValueError:
-        raise ApiError(422, "VALIDATION_FAILED", "due_date must be YYYY-MM-DD") from None
+        raise ApiError(422, "VALIDATION_FAILED", "dates must be YYYY-MM-DD") from None
 
 
 def _upload(c: Ctx) -> tuple[str | None, bytes | None]:
@@ -110,6 +110,19 @@ def _task_update(c: Ctx) -> Any:
     return to_plain(wf.interns.update_task(task.task_id, dict(c.body), _actor(c)))
 
 
+def _waiting(c: Ctx) -> Any:
+    return to_plain(_wf(c).leave.waiting(_viewer(c)))
+
+
+def _task_check(c: Ctx) -> Any:
+    return to_plain(_wf(c, "workforce:manage").interns.check_task(c.params["task_id"], _viewer(c), _actor(c)))
+
+
+def _leave_decide(c: Ctx) -> Any:
+    return to_plain(_wf(c, "workforce:manage").leave.decide(c.params["request_id"], _viewer(c), approve=c.body["approve"],
+                                                            actor=_actor(c), note=c.body.get("note")))
+
+
 # ---------------------------------------------------------------------------------------
 # me (the signed-in intern)
 # ---------------------------------------------------------------------------------------
@@ -131,6 +144,8 @@ def _me(c: Ctx) -> Any:
     today = wf.ctx.today()
     return to_plain({"employee": me, "today": today.isoformat(), "tasks": wf.interns.tasks_for(me.employee_id),
                      "reports": reports,
+                     "leave": wf.leave.for_employee(me.employee_id)[:20],
+                     "on_leave_today": wf.reports.on_leave(me, today),
                      "today_report": next((r for r in reports if r.report_date == today), None),
                      "deadline": f"{wf.ctx.settings.reports.deadline:%H:%M}"})
 
@@ -148,6 +163,22 @@ def _me_report(c: Ctx) -> Any:
     if not ok or rep is None:
         raise ValidationFailedError("the report looks empty", ["done: describe your work in a few words"])
     return to_plain(rep)
+
+
+def _me_seen(c: Ctx) -> Any:
+    wf, me = _me_employee(c)
+    return {"seen": wf.interns.mark_seen(me.employee_id, c.body["task_ids"][:500])}
+
+
+def _me_leave(c: Ctx) -> Any:
+    wf, me = _me_employee(c)
+    return to_plain(wf.leave.request(me, start=_due(c.body["start_date"]), end=_due(c.body["end_date"]),
+                                     reason=c.body["reason"], actor=_actor(c)))
+
+
+def _me_leave_cancel(c: Ctx) -> Any:
+    wf, me = _me_employee(c)
+    return to_plain(wf.leave.cancel(c.params["request_id"], me, _actor(c)))
 
 
 def _me_task(c: Ctx) -> Any:
@@ -336,6 +367,11 @@ def build_studio_routes() -> list[Route]:
         R("GET", "/v1/interns/summary", _summary,
           "Progress summary of the interns you may see: printable page and Excel sheet (days, team)", W,
           query=("days", "team")),
+        R("GET", "/v1/interns/waiting", _waiting,
+          "What waits for this manager: leave to decide, finished tasks to check, and who is away", W),
+        R("POST", "/v1/interns/leave/{request_id}/decision", _leave_decide, "Approve or reject a leave request", W,
+          body=obj({"approve": BOOL}, {"note": OPT_STR})),
+        R("POST", "/v1/interns/tasks/{task_id}/check", _task_check, "Mark a finished task as checked", W, body=obj()),
         R("GET", "/v1/interns/{employee_id}", _intern, "One intern: metrics, tasks, reports and AI reviews", W,
           query=("days",)),
         R("POST", "/v1/interns/{employee_id}/review", _review, "Run the AI progress review for an intern now", W,
@@ -343,12 +379,18 @@ def build_studio_routes() -> list[Route]:
         R("POST", "/v1/interns/{employee_id}/tasks", _assign, "Assign a task with a due date", W,
           body=obj({"title": STR, "due_date": STR}, {"description": OPT_STR})),
         R("PATCH", "/v1/interns/tasks/{task_id}", _task_update, "Edit a task (title, due date, status, note)", W,
-          body=obj({}, {"title": STR, "description": OPT_STR, "due_date": STR, "status": STR, "note": OPT_STR})),
+          body=obj({}, {"title": STR, "description": OPT_STR, "due_date": STR, "status": STR, "note": OPT_STR, "link": OPT_STR})),
         R("GET", "/v1/my-work", _me, "The signed-in intern: tasks, recent reports and today's report", W),
         R("POST", "/v1/my-work/report", _me_report, "Submit today's report from the dashboard", W,
           body=obj({"done": STR}, {"planned": OPT_STR, "blockers": OPT_STR, "date": OPT_STR})),
-        R("PATCH", "/v1/my-work/tasks/{task_id}", _me_task, "Update the status or note of one of my tasks", W,
-          body=obj({}, {"status": STR, "note": OPT_STR})),
+        R("PATCH", "/v1/my-work/tasks/{task_id}", _me_task,
+          "Update the status, note or proof link of one of my tasks", W,
+          body=obj({}, {"status": STR, "note": OPT_STR, "link": OPT_STR})),
+        R("POST", "/v1/my-work/tasks/seen", _me_seen, "These tasks have been on my screen", W,
+          body=obj({"task_ids": STR_LIST})),
+        R("POST", "/v1/my-work/leave", _me_leave, "Ask for leave", W,
+          body=obj({"start_date": STR, "end_date": STR, "reason": STR})),
+        R("POST", "/v1/my-work/leave/{request_id}/cancel", _me_leave_cancel, "Take back my leave request", W, body=obj()),
         # product research
         R("GET", "/v1/products/studies", _paged(_studies), "Product research studies", W, query=("limit", "offset"),
           paginated=True, response="page"),

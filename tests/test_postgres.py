@@ -55,7 +55,7 @@ def db(dsn):
     assert apply_migrations(d) == ["0001_core.sql", "0002_operations.sql", "0003_api.sql", "0004_workforce.sql",
                                   "0005_workforce_studio.sql", "0006_workforce_ads.sql",
                                   "0007_workforce_letters.sql",
-                                  "0008_workforce_business_documents.sql"]
+                                  "0008_workforce_business_documents.sql", "0009_workforce_leave.sql"]
     assert apply_migrations(d) == []                    # idempotent
     yield d
     d.close()
@@ -299,6 +299,8 @@ def test_intern_product_and_legal_records_persist_in_postgres(db):
     asha = wf.reports.add_employee(name="Asha", team="IT", email="asha@x.org", role="Dev intern")
     task = wf.interns.assign(employee_id=asha.employee_id, title="Login", due_date=wf.ctx.today(), actor="lead")
     wf.interns.update_task(task.task_id, {"status": "DONE"}, "asha", own_employee_id=asha.employee_id)
+    leave = wf.leave.request(asha, start=wf.ctx.today(), end=wf.ctx.today(), reason="Exam", actor="asha")
+    wf.leave.decide(leave.request_id, {"role": "founder"}, approve=True, actor="boss")
     review = wf.interns.review(asha.employee_id, "boss")
     study = wf.products.create(product_name="Campus Connect", description="Mentorship for colleges and students.",
                                actor="boss")
@@ -311,6 +313,7 @@ def test_intern_product_and_legal_records_persist_in_postgres(db):
     again = service()
     assert again.ctx.store.employees.get(asha.employee_id).role == "Dev intern"
     assert again.ctx.store.tasks.get(task.task_id).status is TaskStatus.DONE
+    assert again.reports.on_leave(asha, again.ctx.today()) and again.leave.waiting({"role": "founder"})["finished"]
     assert again.interns.latest_review(asha.employee_id).review_id == review.review_id
     assert again.ctx.store.products.get(study.study_id).status is StudyStatus.DONE
     assert again.ctx.store.intakes.get(intake.intake_id).risk_level == "HIGH"
